@@ -1,7 +1,7 @@
 {
   "version": "0.0.2",
-  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/-NexaraLoader/main/ext/patch_0.0.2.zip",
-  "sha256": "7acfb6d9178887603e54051cf44cf7894bd6457b1c303fc6ff33be75b7794608",
+  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_0.0.2.zip",
+  "sha256": "dc584a30b960ec998e6f9ae27526829f7e1d89fe864b0ee11396e11868d0793f",
   "scriptLoader": "loadstring(game:HttpGet(\"https://api.polsec.net/loader/11949aa28ea0dc3e/3e4b9ac93cb496c8\", true))()",
   "changelog": [
     {
