@@ -1,28 +1,24 @@
 {
-  "version": "0.0.2",
-  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_0.0.2.zip",
-  "sha256": "911de7cba0b2cee5598bcfdbdda9c5bad99decd16fda8661c0017ca1dd072e11",
+  "version": "0.0.3",
+  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_0.0.3.zip",
+  "sha256": "c0ff4e79963060aa1d919e40d27fc1876113523e3fa764ffa2ecd0e95d6bac85",
   "scriptLoader": "loadstring(game:HttpGet(\"https://api.polsec.net/loader/11949aa28ea0dc3e/3e4b9ac93cb496c8\", true))()",
   "changelog": [
     {
-      "version": "0.0.2",
+      "version": "0.0.3",
       "date": "2026-12-21",
       "items": [
         {
           "tag": "UPD",
-          "text": "Redesigned floating card overlay menu"
+          "text": "Auto-Update popup on startup with automatic restart"
         },
         {
           "tag": "UPD",
-          "text": "Smooth lyrics transition animation"
+          "text": "Single-file NexaraExternal.exe installer with multi-connection download"
         },
         {
           "tag": "UPD",
-          "text": "Fixed Abysswalker Auto Parry and Auto Pallet Spacebar"
-        },
-        {
-          "tag": "UPD",
-          "text": "Auto-hide & exit External when Roblox closes"
+          "text": "Auto-close overlay when Roblox exits"
         }
       ]
     }
