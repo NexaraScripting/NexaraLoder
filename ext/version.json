@@ -1,16 +1,20 @@
 {
-  "version": "1.0.0",
-  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_1.0.0.zip",
-  "sha256": "b31a41a368f0a94bdb0ab68ccfec4ebe666a2eea9905ac3da235725ebcd75a61",
+  "version": "1.0.1",
+  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_1.0.1.zip",
+  "sha256": "6dcf9c75e61ea03f105e31a2a07cc27d5eefbb8f9b78e935262dd782d6020de7",
   "scriptLoader": "loadstring(game:HttpGet(\"https://api.polsec.net/loader/11949aa28ea0dc3e/3e4b9ac93cb496c8\", true))()",
   "changelog": [
     {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "date": "2026-12-28",
       "items": [
         {
           "tag": "UPD",
-          "text": "Christmas Event ESP & Farm, King's Scourge reverse-spin & Legit Skill Check, HolyWater & Snowball Silent Aim, Parry Fox & Sound FX, Veil V2, Auto Juke 360 & Self-Heal, Killer Auto Kill All & Hook TP, Split PolSec Core + Anti-Hook"
+          "text": "Default all gameplay features OFF on fresh start"
+        },
+        {
+          "tag": "UPD",
+          "text": "Stream-Proof DX11 Gift / Xmas Tree / Ice Wall ESP support"
         }
       ]
     }
