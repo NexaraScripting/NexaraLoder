@@ -1,24 +1,16 @@
 {
-  "version": "0.0.3",
-  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_0.0.3.zip",
-  "sha256": "c0ff4e79963060aa1d919e40d27fc1876113523e3fa764ffa2ecd0e95d6bac85",
+  "version": "1.0.0",
+  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_1.0.0.zip",
+  "sha256": "b31a41a368f0a94bdb0ab68ccfec4ebe666a2eea9905ac3da235725ebcd75a61",
   "scriptLoader": "loadstring(game:HttpGet(\"https://api.polsec.net/loader/11949aa28ea0dc3e/3e4b9ac93cb496c8\", true))()",
   "changelog": [
     {
-      "version": "0.0.3",
-      "date": "2026-12-21",
+      "version": "1.0.0",
+      "date": "2026-12-28",
       "items": [
         {
           "tag": "UPD",
-          "text": "Auto-Update popup on startup with automatic restart"
-        },
-        {
-          "tag": "UPD",
-          "text": "Single-file NexaraExternal.exe installer with multi-connection download"
-        },
-        {
-          "tag": "UPD",
-          "text": "Auto-close overlay when Roblox exits"
+          "text": "Christmas Event ESP & Farm, King's Scourge reverse-spin & Legit Skill Check, HolyWater & Snowball Silent Aim, Parry Fox & Sound FX, Veil V2, Auto Juke 360 & Self-Heal, Killer Auto Kill All & Hook TP, Split PolSec Core + Anti-Hook"
         }
       ]
     }
