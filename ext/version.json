@@ -1,20 +1,16 @@
 {
-  "version": "1.0.1",
-  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_1.0.1.zip",
-  "sha256": "6dcf9c75e61ea03f105e31a2a07cc27d5eefbb8f9b78e935262dd782d6020de7",
+  "version": "1.0.2",
+  "coreUrl": "https://raw.githubusercontent.com/NexaraScripting/NexaraLoder/main/ext/patch_1.0.2.zip",
+  "sha256": "a7431e8092fa097a337d365741c840eafe88fd4bc4fa18e87912676ea1704795",
   "scriptLoader": "loadstring(game:HttpGet(\"https://api.polsec.net/loader/11949aa28ea0dc3e/3e4b9ac93cb496c8\", true))()",
   "changelog": [
     {
-      "version": "1.0.1",
-      "date": "2026-12-28",
+      "version": "1.0.2",
+      "date": "2026-12-29",
       "items": [
         {
           "tag": "UPD",
-          "text": "Default all gameplay features OFF on fresh start"
-        },
-        {
-          "tag": "UPD",
-          "text": "Stream-Proof DX11 Gift / Xmas Tree / Ice Wall ESP support"
+          "text": "Fix menu toggle/close reliability: RightControl + Insert fallback, WebView2 JS keydown close, and Top Dock toggle button closing overlay cleanly"
         }
       ]
     }
