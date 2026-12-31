@@ -23,6 +23,7 @@ local function WatchNodes(container, connect)
 end
 
 local TweenService, WHITE = game:GetService("TweenService"), Color3.new(1, 1, 1)
+local ORB = { Size = 44, Top = Color3.fromRGB(30, 30, 38), Bottom = Color3.fromRGB(10, 10, 14), Image = "rbxthumb://type=Asset&id=124240299093076&w=420&h=420" }
 
 local function Round(parent, radius)
     return New("UICorner", { CornerRadius = radius and UDim.new(0, radius) or UDim.new(1, 0), Parent = parent })
@@ -73,13 +74,48 @@ local function CreateNexaraCustomUI(ctx)
     }
     do
         local HttpService = game:GetService("HttpService")
+        local CLEAR = { Escape = true, Backspace = true, Delete = true, ButtonStart = true }
         function ConfigSys.FormatKey(key)
             if not key then return "None" end
             if key == Enum.UserInputType.MouseButton3 or key == "MouseButton3" or key == "MB3" then
                 return "MB3"
             end
-            if typeof(key) == "EnumItem" then return key.Name end
-            return tostring(key)
+            local name = typeof(key) == "EnumItem" and key.Name or tostring(key)
+            return (name:gsub("^Button", "Pad "):gsub("^DPad", "DPad "))
+        end
+        function ConfigSys.KeyOf(input)
+            local kind, name = input.UserInputType, input.KeyCode.Name
+            if kind == Enum.UserInputType.MouseButton3 then return kind end
+            if kind ~= Enum.UserInputType.Keyboard and not kind.Name:find("^Gamepad") or name == "Unknown" or name:find("^Thumbstick") then return nil end
+            return not CLEAR[name] and input.KeyCode
+        end
+        function ConfigSys.ListenKey(button, stroke, done)
+            if UIState.Capturing then return end
+            local links, ended = {}, false
+            local function finish(key, cancelled)
+                if ended then return end
+                ended = true
+                for _, link in ipairs(links) do link:Disconnect() end
+                button.TextColor3 = Theme.Text
+                Tween(stroke, 0.18, { Color = Theme.CardStroke })
+                task.defer(function()
+                    UIState.Capturing, ConfigSys.StopListening = false, nil
+                    _env.Nexara_IsCapturingKeybind = false
+                end)
+                if cancelled then return end
+                button.Text = "[" .. ConfigSys.FormatKey(key) .. "]"
+                done(key)
+                ConfigSys.ScheduleAutoSave()
+            end
+            UIState.Capturing, ConfigSys.StopListening = true, function() finish(nil, true) end
+            _env.Nexara_IsCapturingKeybind = true
+            button.Text, button.TextColor3 = "[...]", Color3.fromRGB(255, 210, 80)
+            Tween(stroke, 0.18, { Color = Theme.Accent })
+            links[1] = game:GetService("GuiService").MenuOpened:Connect(function() finish(nil) end)
+            links[2] = game:GetService("UserInputService").InputBegan:Connect(function(input)
+                local key = ConfigSys.KeyOf(input)
+                if key ~= nil then finish(key or nil) end
+            end)
         end
         function ConfigSys.ResolveKey(rawCode, rawName)
             if typeof(rawCode) == "EnumItem" then return rawCode end
@@ -344,7 +380,7 @@ local function CreateNexaraCustomUI(ctx)
             end
             local SHARE_PRIVATE_KEYS = {
                 StreamerMode = true, PlatformMode = true, LockGUI = true, MinimizeUIOnStart = true,
-                ConfigAutoSaveEnabled = true, AutoloadMode = true, UI_Language = true, UI_XmasSeen2026 = true, UI_XmasWishSeen2026v3 = true,
+                ConfigAutoSaveEnabled = true, AutoloadMode = true, UI_Language = true,
             }
             if type(ctx.SharePrivateKeys) == "table" then
                 for k, v in pairs(ctx.SharePrivateKeys) do
@@ -1034,6 +1070,16 @@ local function CreateNexaraCustomUI(ctx)
             pcall(function() obj[prop] = Theme.Accent end)
             table.insert(Theme._accentTargets, { obj = obj, prop = prop })
         end
+        local inks = {}
+        local function ink()
+            local c = Theme.Accent
+            return 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 0.62 and Color3.fromRGB(14, 14, 18) or WHITE
+        end
+        function Theme.RegisterInk(obj, prop)
+            obj:SetAttribute("NexaraThIgnore", true)
+            obj[prop] = ink()
+            inks[obj] = prop
+        end
         function Theme.HookAccent(fn)
             if type(fn) ~= "function" then return end
             table.insert(Theme._accentHooks, fn)
@@ -1050,6 +1096,7 @@ local function CreateNexaraCustomUI(ctx)
                     table.remove(Theme._accentTargets, i)
                 end
             end
+            for obj, prop in pairs(inks) do obj[prop] = ink() end
             for _, fn in ipairs(Theme._accentHooks) do
                 pcall(fn, col)
             end
@@ -1138,42 +1185,14 @@ local function CreateNexaraCustomUI(ctx)
         return UDim2.new(0.5, math.floor(cx - vp.X * 0.5 + 0.5), 0.5, math.floor(math.clamp(ay, minY, maxY) - vp.Y * 0.5 + 0.5))
     end
     function Theme._clampMobBtnPos(pos)
-        local vp = Theme._getGuiBounds()
-        local ax, ay = pos.X.Scale * vp.X + pos.X.Offset, pos.Y.Scale * vp.Y + pos.Y.Offset
-        local cx = math.clamp(math.floor(ax + 0.5), 8, math.max(8, math.floor(vp.X - 54)))
-        return UDim2.fromOffset(cx, math.clamp(math.floor(ay + 0.5), 8, math.max(8, math.floor(vp.Y - 54))))
+        local room, size = Theme._getGuiBounds(), ORB.Size * Theme.Scale
+        local x, y = pos.X.Scale * room.X + pos.X.Offset, pos.Y.Scale * room.Y + pos.Y.Offset
+        return UDim2.fromOffset(math.clamp(math.floor(x + 0.5), 8, math.max(8, room.X - size - 8)), math.clamp(math.floor(y + 0.5), 8, math.max(8, room.Y - size - 8)))
     end
 
     local function IsTouchMobileDevice()
-        local okP, plat = pcall(function()
-            return UserInputService:GetPlatform()
-        end)
-        if okP and plat ~= nil then
-            local pName = tostring(plat)
-            if plat == Enum.Platform.Android or plat == Enum.Platform.IOS or pName:find("Android", 1, true) or pName:find("IOS", 1, true) then
-                return true
-            end
-            if plat == Enum.Platform.Windows or plat == Enum.Platform.OSX or pName:find("Windows", 1, true) or pName:find("OSX", 1, true) or pName:find("Linux", 1, true) or pName:find("UWP", 1, true) then
-                return UserInputService.TouchEnabled and (not UserInputService.MouseEnabled) and (not UserInputService.KeyboardEnabled)
-            end
-        end
-        if not UserInputService.TouchEnabled then
-            return false
-        end
-        if not UserInputService.MouseEnabled or not UserInputService.KeyboardEnabled then
-            return true
-        end
-        local okLast, lastType = pcall(function()
-            return UserInputService:GetLastInputType()
-        end)
-        if okLast and lastType == Enum.UserInputType.Touch then
-            return true
-        end
-        local cam = workspace.CurrentCamera
-        if cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y < 620 then
-            return true
-        end
-        return UserInputService.AccelerometerEnabled == true
+        local ok, platform = pcall(UserInputService.GetPlatform, UserInputService)
+        return ok and (platform == Enum.Platform.Android or platform == Enum.Platform.IOS) or UserInputService.PreferredInput == Enum.PreferredInput.Touch
     end
 
     UIState = {
@@ -1312,9 +1331,7 @@ local function CreateNexaraCustomUI(ctx)
             end)
         end
         if MobileToggleBtn then
-            pcall(function()
-                MobileToggleBtn.Position = Theme._clampMobBtnPos(MobileToggleBtn.Position)
-            end)
+            Theme._applyMobileTogglePos()
         end
         task.defer(Theme._refreshScaledLayouts)
         if Theme and Theme._syncMobileButtons then
@@ -1333,13 +1350,13 @@ local function CreateNexaraCustomUI(ctx)
     function Theme.SetPlatform(mode)
         UIState.UserSetPlatform = true
         Config.PlatformMode = mode
-        Theme._setMobileToggleVisible(mode == "Mobile")
+        Theme._syncMobileToggle()
         Theme._closeAllFlyouts()
         UpdateResponsiveScale()
     end
     table.insert(ConfigSys.SyncHandlers, function()
         UpdateResponsiveScale()
-        Theme._setMobileToggleVisible(Config.PlatformMode == "Mobile")
+        Theme._syncMobileToggle()
     end)
 
     local WindowObjRef = nil
@@ -1466,11 +1483,7 @@ local function CreateNexaraCustomUI(ctx)
                 UIState.Animating = false
                 if Theme._syncCrestTransform then pcall(Theme._syncCrestTransform) end
                 if Theme._syncRiskBannerTransform then pcall(Theme._syncRiskBannerTransform) end
-                if MobileToggleBtn and (Config.PlatformMode == "Mobile" or UIState.Touch or UIState.SawTouch or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)) then
-                    pcall(function()
-                        if Theme._setMobileToggleVisible then Theme._setMobileToggleVisible(true) else MobileToggleBtn.Visible = true end
-                    end)
-                end
+                Theme._syncMobileToggle()
             end
 
             local closeProps = Theme._mainIsCanvas and { Position = closeTargetPos, GroupTransparency = 1 } or { Position = closeTargetPos }
@@ -1495,23 +1508,12 @@ local function CreateNexaraCustomUI(ctx)
         end
     end
 
-    ConnectUI(UserInputService.InputBegan, function(input)
-        if input.UserInputType == Enum.UserInputType.Touch and not UIState.SawTouch then
-            UIState.SawTouch = true
-            if not UIState.Touch and not UIState.UserSetPlatform then
-                UIState.Touch = true
-                if Config.PlatformMode ~= "Mobile" then
-                    Config.PlatformMode = "Mobile"
-                    if UIState.SyncPlatformBtn then pcall(UIState.SyncPlatformBtn, "Mobile") end
-                end
-                if MobileToggleBtn then
-                    pcall(function()
-                        if Theme._setMobileToggleVisible then Theme._setMobileToggleVisible(true) else MobileToggleBtn.Visible = true end
-                    end)
-                end
-                UpdateResponsiveScale()
-            end
-        end
+    ConnectUI(UserInputService:GetPropertyChangedSignal("PreferredInput"), function()
+        if UIState.UserSetPlatform or UIState.Touch or not IsTouchMobileDevice() then return end
+        UIState.Touch = true
+        UpdateResponsiveScale()
+        Theme._syncMobileToggle()
+        if Theme._syncThemeWidgets then Theme._syncThemeWidgets() end
     end)
 
     local InnerContainer = New("Frame", {
@@ -1542,16 +1544,17 @@ local function CreateNexaraCustomUI(ctx)
             Accent = Color3.fromRGB(124, 92, 252),
         }
 
-        local XMAS_LOCKED_BG_ID = "119102917938455"
+        local DEFAULT_PRESET = "Starlight"
         local PRESETS = {
-            ["Christmas"] = {
-                Background = Color3.fromRGB(14, 11, 16),
-                Sidebar = Color3.fromRGB(10, 8, 13),
-                Card = Color3.fromRGB(19, 15, 22),
-                CardStroke = Color3.fromRGB(74, 46, 58),
-                Text = Color3.fromRGB(248, 245, 250),
-                Accent = Color3.fromRGB(232, 38, 72),
-                LockedBgImage = XMAS_LOCKED_BG_ID,
+            ["Starlight"] = {
+                Background = Color3.fromRGB(9, 9, 12),
+                Sidebar = Color3.fromRGB(6, 6, 9),
+                Card = Color3.fromRGB(16, 16, 20),
+                CardStroke = Color3.fromRGB(58, 58, 68),
+                Text = Color3.fromRGB(248, 248, 252),
+                Accent = Color3.fromRGB(240, 240, 246),
+                Sky = true,
+                Picture = "rbxassetid://109301080632306",
             },
             ["Nexara Dark"] = {
                 Background = Color3.fromRGB(18, 18, 22),
@@ -1611,7 +1614,7 @@ local function CreateNexaraCustomUI(ctx)
             },
         }
         Theme._presets = PRESETS
-        Theme._presetOrder = { "Christmas", "Nexara Dark", "Midnight Blue", "Crimson Blood", "Sakura Pink", "Emerald Cyber", "AMOLED Black", "Snow Light", "Custom" }
+        Theme._presetOrder = { DEFAULT_PRESET, "Nexara Dark", "Midnight Blue", "Crimson Blood", "Sakura Pink", "Emerald Cyber", "AMOLED Black", "Snow Light", "Custom" }
 
         local BG_ROLES = {
             { "Background", BASE.Background },
@@ -1730,7 +1733,7 @@ local function CreateNexaraCustomUI(ctx)
             end
         end
 
-        local function applyToInstance(inst, hasImg, uiTrans, isXmas)
+        local function applyToInstance(inst, hasImg, uiTrans)
             if typeof(inst) ~= "Instance" or inst == bgImg then return end
             if inst:GetAttribute("NexaraThIgnore") then return end
             if inst:IsA("UIStroke") then
@@ -1753,7 +1756,7 @@ local function CreateNexaraCustomUI(ctx)
                 if inst == MainFrame then
                     pcall(function() inst.BackgroundTransparency = uiTrans end)
                 elseif inst.Name == "Sidebar" then
-                    local st = math.max(uiTrans * 0.72, hasImg and 0.28 or (isXmas and 0.16 or 0))
+                    local st = math.max(uiTrans * 0.72, hasImg and 0.28 or 0)
                     pcall(function() inst.BackgroundTransparency = st end)
                     for _, ch in ipairs(inst:GetChildren()) do
                         if ch:IsA("Frame") and ch.Size == UDim2.new(0, 10, 1, 0) then
@@ -1761,7 +1764,7 @@ local function CreateNexaraCustomUI(ctx)
                         end
                     end
                 elseif br == "Card" and (inst.Name:sub(1, 5) == "Card_" or inst.Name == "RosterHeaderCard" or inst.Name:sub(1, 11) == "PlayerCard_") then
-                    local ct = math.max(uiTrans * 0.58, hasImg and 0.22 or (isXmas and 0.14 or 0))
+                    local ct = math.max(uiTrans * 0.58, hasImg and 0.22 or 0)
                     pcall(function() inst.BackgroundTransparency = ct end)
                 end
             end
@@ -1778,7 +1781,16 @@ local function CreateNexaraCustomUI(ctx)
             end
         end
 
+        function Theme._hasSky()
+            local preset = PRESETS[Config.UI_ThemePreset]
+            return preset ~= nil and preset.Sky == true
+        end
+
         function Theme.ApplyCustomTheme()
+            if not Config.UI_BgColor or Config.UI_ThemePreset ~= "Custom" and not PRESETS[Config.UI_ThemePreset] then
+                Theme.ApplyThemePreset(DEFAULT_PRESET)
+                return
+            end
             if not tagged then
                 tagged = true
                 tagInstance(MainFrame)
@@ -1791,11 +1803,9 @@ local function CreateNexaraCustomUI(ctx)
                         if not inst or not inst.Parent then return end
                         tagInstance(inst)
                         local uiT = math.clamp(tonumber(Config.UI_Transparency) or 0, 0, 45) / 100
-                        local isXmas = (Config.UI_ThemePreset == "Christmas")
-                        local norm = extractBgAsset(isXmas and XMAS_LOCKED_BG_ID or Config.UI_BgImage)
+                        local norm = extractBgAsset(Config.UI_BgImage)
                         local op = math.clamp(tonumber(Config.UI_BgImageOpacity) or 35, 0, 100)
-                        if isXmas then op = math.max(op, 40) end
-                        applyToInstance(inst, norm ~= "" and op > 0, uiT, isXmas)
+                        applyToInstance(inst, norm ~= "" and op > 0 or Theme._hasSky(), uiT)
                     end)
                 end)
             end
@@ -1821,11 +1831,9 @@ local function CreateNexaraCustomUI(ctx)
             Theme.TextDim = txt:Lerp(bg, 0.36)
             Theme.TextMuted = txt:Lerp(bg, 0.58)
 
-            local isXmas = (Config.UI_ThemePreset == "Christmas")
             local uiTrans = math.clamp(tonumber(Config.UI_Transparency) or 0, 0, 45) / 100
-            local normImg, pendingId = extractBgAsset(isXmas and XMAS_LOCKED_BG_ID or Config.UI_BgImage)
+            local normImg, pendingId = extractBgAsset(Config.UI_BgImage)
             local imgOp = math.clamp(tonumber(Config.UI_BgImageOpacity) or 35, 0, 100)
-            if isXmas then imgOp = math.max(imgOp, 40) end
             local hasImg = (normImg ~= "" and imgOp > 0)
 
             pcall(function()
@@ -1837,13 +1845,14 @@ local function CreateNexaraCustomUI(ctx)
                 resolveFullResAsync(pendingId)
             end
 
-            applyToInstance(MainFrame, hasImg, uiTrans, isXmas)
+            local seeThrough = hasImg or Theme._hasSky()
+            applyToInstance(MainFrame, seeThrough, uiTrans)
             for inst in pairs(UIWatch.Nodes) do
-                applyToInstance(inst, hasImg, uiTrans, isXmas)
+                applyToInstance(inst, seeThrough, uiTrans)
             end
             if Theme._syncNeonGlow then pcall(Theme._syncNeonGlow) end
             if Theme._syncWatermarkTheme then pcall(Theme._syncWatermarkTheme) end
-            if Theme._syncChristmasTheme then pcall(Theme._syncChristmasTheme) end
+            if Theme._syncSky then Theme._syncSky(hasImg) end
         end
 
         function Theme.ApplyThemePreset(presetName)
@@ -1867,7 +1876,7 @@ local function CreateNexaraCustomUI(ctx)
             Config.UI_BgImage = ""
             Config.UI_BgImageOpacity = 35
             Config.UI_NeonGlow = false
-            Theme.ApplyThemePreset("Nexara Dark")
+            Theme.ApplyThemePreset(DEFAULT_PRESET)
         end
     end)()
 
@@ -1925,99 +1934,63 @@ local function CreateNexaraCustomUI(ctx)
         finishMainDrag()
     end)
 
-    MobileToggleBtn = Instance.new("ImageButton")
-    MobileToggleBtn.Name = "MobileToggleBtn"
-    MobileToggleBtn.Size = UDim2.fromOffset(46, 46)
-    Theme._applyMobileTogglePos = function()
-        if not (MobileToggleBtn and MobileToggleBtn.Parent) then return end
-        local sx, sy = tonumber(Config.MobileTogglePosX), tonumber(Config.MobileTogglePosY)
-        MobileToggleBtn.Position = Theme._clampMobBtnPos((sx and sy) and UDim2.fromOffset(math.floor(sx + 0.5), math.floor(sy + 0.5)) or UDim2.new(0, 16, 0.5, -23))
-    end
-    local initMobX, initMobY = tonumber(Config.MobileTogglePosX), tonumber(Config.MobileTogglePosY)
-    MobileToggleBtn.Position = Theme._clampMobBtnPos((initMobX and initMobY)
-        and UDim2.fromOffset(math.floor(initMobX + 0.5), math.floor(initMobY + 0.5))
-        or UDim2.new(0, 16, 0.5, -23))
-    MobileToggleBtn.BackgroundColor3 = Theme.Sidebar
-    MobileToggleBtn.BorderSizePixel = 0
-    MobileToggleBtn.AutoButtonColor = false
-    MobileToggleBtn.ClipsDescendants = true
-    MobileToggleBtn.Visible = (Config.PlatformMode == "Mobile") or (UIState.Touch and Config.PlatformMode ~= "PC")
-    MobileToggleBtn.Parent = ScreenGui
-    MobileToggleBtn.ZIndex = 1000
-
-    Round(MobileToggleBtn)
-
-    local MobStroke = Outline(MobileToggleBtn, Theme.Accent, 1.5)
-    Theme.RegisterAccent(MobStroke, "Color")
-
-    local MobIcon = New("ImageLabel", {
-        Name = "Icon", Active = false, Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0), BackgroundTransparency = 1,
-        Image = "rbxassetid://90559595473272", ScaleType = Enum.ScaleType.Fit, ZIndex = 1001, Parent = MobileToggleBtn,
+    MobileToggleBtn = New("ImageButton", {
+        Name = "MobileToggleBtn", BackgroundTransparency = 1, AutoButtonColor = false, Visible = false, ZIndex = 1000, Parent = ScreenGui,
     })
-
-    Round(MobIcon)
-
-    local MobToggleScale = New("UIScale", { Name = "MobToggleScale", Scale = MobileToggleBtn.Visible and 1.0 or 0.78, Parent = MobileToggleBtn })
-    if not MobileToggleBtn.Visible then
-        MobileToggleBtn.BackgroundTransparency = 1
-        MobIcon.ImageTransparency = 1
-        MobStroke.Transparency = 1
+    Theme._applyMobileTogglePos = function()
+        local x, y = tonumber(Config.MobileTogglePosX), tonumber(Config.MobileTogglePosY)
+        MobileToggleBtn.Size = UDim2.fromOffset(ORB.Size * Theme.Scale, ORB.Size * Theme.Scale)
+        MobileToggleBtn.Position = Theme._clampMobBtnPos(x and y and UDim2.fromOffset(x, y) or UDim2.new(0, 16, 0.5, -ORB.Size / 2))
     end
 
     do
-        local mobVisTok, mobVisTarget, mobVisTweens = 0, MobileToggleBtn.Visible, {}
-        Theme._setMobileToggleVisible = function(show, instant)
-            if not (MobileToggleBtn and MobileToggleBtn.Parent) then return end
-            local want = (show == true)
-            if want then
-                MobileToggleBtn.Position = Theme._clampMobBtnPos(MobileToggleBtn.Position)
+        local orb = New("Frame", {
+            Name = "Orb", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(ORB.Size, ORB.Size),
+            BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1000, Parent = MobileToggleBtn,
+        })
+        Round(orb)
+        New("UIGradient", { Rotation = 90, Color = ColorSequence.new(ORB.Top, ORB.Bottom), Parent = orb })
+        local ring = Outline(orb, WHITE, 1.4, 1)
+        Theme.RegisterAccent(ring, "Color")
+        local sweep = New("UIGradient", {
+            Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.75), NumberSequenceKeypoint.new(1, 0) }), Parent = ring,
+        })
+        local star = New("ImageLabel", {
+            Name = "Icon", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(0.8, 0.8), BackgroundTransparency = 1,
+            Image = ORB.Image, ImageTransparency = 1, ScaleType = Enum.ScaleType.Fit, ZIndex = 1001, Parent = orb,
+        })
+        local scale, shown, held, token = New("UIScale", { Scale = 0.78, Parent = orb }), false, false, 0
+        local parts = { { orb, "BackgroundTransparency", 0.05 }, { star, "ImageTransparency", 0 }, { ring, "Transparency", 0 } }
+
+        local function size() return Theme.Scale * (held and 0.9 or 1) end
+        for _, item in ipairs({ orb, ring, star }) do item:SetAttribute("NexaraThIgnore", true) end
+        Theme._syncMobileToggle = function()
+            local on = Config.PlatformMode == "Mobile" or UIState.Touch
+            if on then Theme._applyMobileTogglePos() end
+            if on == shown then return end
+            shown, token = on, token + 1
+            local mine = token
+            if on then MobileToggleBtn.Visible, scale.Scale = true, size() * 0.78 end
+            for _, part in ipairs(parts) do
+                Tween(part[1], on and 0.24 or 0.18, { [part[2]] = on and part[3] or 1 }, on and Enum.EasingStyle.Quart, not on and Enum.EasingDirection.In)
             end
-            if want == mobVisTarget and not instant and MobileToggleBtn.Visible == want then return end
-            mobVisTarget = want
-            mobVisTok = mobVisTok + 1
-            local myTok = mobVisTok
-            for _, tw in ipairs(mobVisTweens) do pcall(function() tw:Cancel() end) end
-            table.clear(mobVisTweens)
-            if want then
-                MobileToggleBtn.Visible = true
-                if instant then
-                    MobileToggleBtn.BackgroundTransparency = 0
-                    MobIcon.ImageTransparency = 0
-                    MobStroke.Transparency = 0
-                    MobToggleScale.Scale = 1.0
-                else
-                    if MobileToggleBtn.BackgroundTransparency >= 0.95 then MobToggleScale.Scale = 0.78 end
-                    local ti = TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-                    local t1 = TweenService:Create(MobileToggleBtn, ti, { BackgroundTransparency = 0 })
-                    local t2 = TweenService:Create(MobIcon, ti, { ImageTransparency = 0 })
-                    local t3 = TweenService:Create(MobStroke, ti, { Transparency = 0 })
-                    local t4 = TweenService:Create(MobToggleScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.0 })
-                    table.insert(mobVisTweens, t1); table.insert(mobVisTweens, t2); table.insert(mobVisTweens, t3); table.insert(mobVisTweens, t4)
-                    t1:Play(); t2:Play(); t3:Play(); t4:Play()
-                end
-            else
-                if instant or not MobileToggleBtn.Visible then
-                    MobileToggleBtn.BackgroundTransparency = 1
-                    MobIcon.ImageTransparency = 1
-                    MobStroke.Transparency = 1
-                    MobToggleScale.Scale = 0.78
-                    MobileToggleBtn.Visible = false
-                else
-                    local ti = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-                    local t1 = TweenService:Create(MobileToggleBtn, ti, { BackgroundTransparency = 1 })
-                    local t2 = TweenService:Create(MobIcon, ti, { ImageTransparency = 1 })
-                    local t3 = TweenService:Create(MobStroke, ti, { Transparency = 1 })
-                    local t4 = TweenService:Create(MobToggleScale, ti, { Scale = 0.78 })
-                    table.insert(mobVisTweens, t1); table.insert(mobVisTweens, t2); table.insert(mobVisTweens, t3); table.insert(mobVisTweens, t4)
-                    t1:Play(); t2:Play(); t3:Play(); t4:Play()
-                    task.delay(0.19, function()
-                        if mobVisTok == myTok and not mobVisTarget and MobileToggleBtn and MobileToggleBtn.Parent then
-                            MobileToggleBtn.Visible = false
-                        end
-                    end)
-                end
+            Tween(scale, on and 0.24 or 0.18, { Scale = size() * (on and 1 or 0.78) }, on and Enum.EasingStyle.Back, not on and Enum.EasingDirection.In)
+            if not on then
+                task.delay(0.18, function()
+                    if mine == token then MobileToggleBtn.Visible = false end
+                end)
             end
         end
+        Theme._pressMobileToggle = function(on)
+            held = on
+            Tween(scale, on and 0.1 or 0.24, { Scale = size() }, on and Enum.EasingStyle.Quad or Enum.EasingStyle.Back)
+        end
+        Theme._applyMobileTogglePos()
+        ConnectUI(RunService.Heartbeat, function()
+            if not MobileToggleBtn.Visible then return end
+            sweep.Rotation = os.clock() * 40 % 360
+        end)
+        Theme._syncMobileToggle()
     end
 
     do
@@ -2034,6 +2007,7 @@ local function CreateNexaraCustomUI(ctx)
             if not mobDragging then return end
             local moved = mobMoved
             mobDragging = false
+            Theme._pressMobileToggle(false)
             mobDragInput = nil
             if moved then
                 Config.MobileTogglePosX = math.floor(MobileToggleBtn.Position.X.Offset + 0.5)
@@ -2047,6 +2021,7 @@ local function CreateNexaraCustomUI(ctx)
             if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
                 mobDragging = true
                 mobMoved = false
+                Theme._pressMobileToggle(true)
                 mobDragInput = input
                 mobDragStart = input.Position
                 mobStartPos = MobileToggleBtn.Position
@@ -2263,1470 +2238,311 @@ local function CreateNexaraCustomUI(ctx)
     end)()
 
     ;(function()
-        local UI_TEX_BOKEH = "rbxassetid://12159555294"
-        local UI_TEX_MIST  = "rbxassetid://105714156920406"
-        local UI_TEX_RAIN  = "rbxassetid://10976611540"
+        local TEX = { Glow = "rbxassetid://12159555294", Mist = "rbxassetid://105714156920406", Rain = "rbxassetid://10976611540" }
+        local FALL = {
+            Rain = { image = TEX.Rain, count = 34, turn = 9, drift = -0.15, sway = 0, sizes = { { 4, 50 }, { 7, 84 }, { 11, 114 } }, clear = { 0.66, 0.42, 0.28 }, speed = { 0.57, 0.9, 1.22 } },
+            Snow = { image = TEX.Glow, count = 44, turn = 0, drift = 0, sway = 0.018, sizes = { { 7, 7 }, { 15, 15 }, { 29, 29 } }, clear = { 0.5, 0.24, 0.36 }, speed = { 0.028, 0.052, 0.074 } },
+        }
+        local function rgb(r, g, b) return Color3.fromRGB(r, g or r, b or r) end
+        local MIST = {
+            Rain = { rgb(130, 182, 238), rgb(92, 146, 212) }, Sakura = { rgb(242, 138, 196), rgb(198, 92, 158) }, Embers = { rgb(235, 112, 46), rgb(190, 52, 28) },
+            Fireflies = { rgb(68, 214, 178), rgb(124, 228, 138) }, Ash = { rgb(195, 48, 72), rgb(128, 42, 58) }, Snow = { rgb(148, 194, 248), rgb(204, 228, 255) },
+            Cyber_Violet = { rgb(165, 108, 255), rgb(96, 224, 255) }, Stars = { rgb(214, 214, 224), rgb(140, 140, 152) },
+        }
+        local CAT = {
+            { 35, 39, 50, 40, 0, 0.5, 0 },
+            { 19, 22, 15, 18, 244, 0, 1, -24, 0.36, 1.4 }, { 51, 22, 15, 18, 244, 0, 1, 24, 0.36, 1.4 }, { 20, 23, 8, 10, 176, 0, 2, -24, 0.4 }, { 50, 23, 8, 10, 176, 0, 2, 24, 0.4 },
+            { 35, 36, 46, 36, 246, 0, 3, 0, 1, 1.5 }, { 35, 42, 41, 23, 255, 0, 4 }, { 30, 25, 16, 6, 255, 0.2, 4, -14 },
+            { 35, 53, 32, 9, 22, 0, 5, 0, 1, 1.2 }, { 35, 52, 26, 3, 96, 0.4, 6 },
+            { 25.5, 37.5, 6.5, 8.2, 18, 0, 6 }, { 44.5, 37.5, 6.5, 8.2, 18, 0, 6 }, { 24.3, 35.6, 2.6, 2.6, 255, 0, 7 }, { 43.3, 35.6, 2.6, 2.6, 255, 0, 7 },
+            { 26.8, 39.2, 1.5, 1.5, 210, 0.2, 7 }, { 45.8, 39.2, 1.5, 1.5, 210, 0.2, 7 }, { 20.5, 43, 7, 3.6, 190, 0.45, 6 }, { 49.5, 43, 7, 3.6, 190, 0.45, 6 },
+            { 35, 41.2, 4.4, 3, 70, 0, 7 }, { 33.2, 43.8, 3.6, 1.6, 70, 0, 6, 18 }, { 36.8, 43.8, 3.6, 1.6, 70, 0, 6, -18 },
+            { 17, 55.5, 15, 10.5, 252, 0, 8, 0, 1, 1.4 }, { 53, 55.5, 15, 10.5, 252, 0, 8, 0, 1, 1.4 },
+            { 14.6, 57.5, 1.4, 4.2, 120, 0.3, 9 }, { 19.4, 57.5, 1.4, 4.2, 120, 0.3, 9 }, { 50.6, 57.5, 1.4, 4.2, 120, 0.3, 9 }, { 55.4, 57.5, 1.4, 4.2, 120, 0.3, 9 },
+        }
+        local MIDDLE, INK, rand = Vector2.new(0.5, 0.5), rgb(14, 14, 18), Random.new(11)
+        local RAY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.28, 0.35), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(0.72, 0.35), NumberSequenceKeypoint.new(1, 1) })
+        local small, starry, page, mood, clock = not Theme._mainIsCanvas, false, nil, nil, 0
+        local lights, falling, clouds, comets, dressed = {}, {}, {}, {}, {}
+        local sky, crest, edge, plain, picture = nil, nil, nil, nil, nil
 
-        local xmasBuilt, xmasActive, snowBg, outerCrest, crestInner, crestScale = false, false, nil, nil, nil, nil
-        local flakes, bgFlakes, bgRainDrops, bgMistClouds, xmasTickConn, lastBgWeatherKey = {}, {}, {}, {}, nil, nil
-
-        local function markIgnore(inst)
-            if inst then inst:SetAttribute("NexaraThIgnore", true) end
+        local function art(class, props)
+            local parent = props.Parent
+            props.Parent = nil
+            if class == "ImageLabel" or class == "CanvasGroup" then props.BackgroundTransparency = 1 end
+            local inst = New(class, props)
+            inst:SetAttribute("NexaraThIgnore", true)
+            if inst:IsA("GuiObject") then inst.BorderSizePixel = 0 end
+            inst.Parent = parent
             return inst
         end
-
-        local menuBackdrop = markIgnore(Instance.new("Frame"))
-        menuBackdrop.Name = "Nexara_MenuBackdrop"
-        menuBackdrop.Position = UDim2.fromOffset(0, -64)
-        menuBackdrop.Size = UDim2.new(1, 0, 1, 64)
-        menuBackdrop.BackgroundColor3 = Color3.fromRGB(4, 7, 14)
-        menuBackdrop.BackgroundTransparency = 0.48
-        menuBackdrop.BorderSizePixel = 0
-        menuBackdrop.Active = false
-        menuBackdrop.ClipsDescendants = true
-        menuBackdrop.ZIndex = -10
-        menuBackdrop.Visible = (MainFrame and MainFrame.Visible == true)
-        menuBackdrop.Parent = ScreenGui
-
-        local backdropVigs = {}
-        local function makeEdgeVig(name, pos, size, rot)
-            local v = markIgnore(Instance.new("Frame"))
-            v.Name = name
-            v.Position = pos
-            v.Size = size
-            v.BackgroundColor3 = Color3.fromRGB(0, 2, 8)
-            v.BackgroundTransparency = 0.26
-            v.BorderSizePixel = 0
-            v.Active = false
-            v.ZIndex = 1
-            v.Parent = menuBackdrop
-            local g = markIgnore(Instance.new("UIGradient"))
-            g.Rotation = rot
-            g.Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0.0, 0.0),
-                NumberSequenceKeypoint.new(0.55, 0.55),
-                NumberSequenceKeypoint.new(1.0, 1.0),
+        local function layer(name, z, parent)
+            return art("Frame", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = z, Parent = parent })
+        end
+        local function disc(parent, position, width, height, color, clear, z, turn, corner)
+            local inst = art("Frame", {
+                AnchorPoint = MIDDLE, Position = position, Size = UDim2.fromOffset(width, height), BackgroundColor3 = color, BackgroundTransparency = clear or 0, ZIndex = z or 1, Rotation = turn or 0, Parent = parent,
             })
-            g.Parent = v
-            backdropVigs[#backdropVigs + 1] = v
+            New("UICorner", { CornerRadius = UDim.new(corner or 1, 0), Parent = inst })
+            return inst
         end
-        makeEdgeVig("VigTop",    UDim2.fromScale(0, 0),      UDim2.fromScale(1, 0.24),    90)
-        makeEdgeVig("VigBottom", UDim2.fromScale(0, 0.74),   UDim2.fromScale(1, 0.26),   -90)
-        makeEdgeVig("VigLeft",   UDim2.fromScale(0, 0),      UDim2.fromScale(0.18, 1),     0)
-        makeEdgeVig("VigRight",  UDim2.fromScale(0.82, 0),   UDim2.fromScale(0.18, 1),   180)
-
-        local backdropMistLayer = markIgnore(Instance.new("Frame"))
-        backdropMistLayer.Name = "Nexara_BackdropMistLayer"
-        backdropMistLayer.Size = UDim2.fromScale(1, 1)
-        backdropMistLayer.Position = UDim2.fromOffset(0, 0)
-        backdropMistLayer.BackgroundTransparency = 1
-        backdropMistLayer.BorderSizePixel = 0
-        backdropMistLayer.Active = false
-        backdropMistLayer.ClipsDescendants = true
-        backdropMistLayer.ZIndex = 2
-        backdropMistLayer.Visible = false
-        backdropMistLayer.Parent = menuBackdrop
-
-        for mi = 1, 4 do
-            local m = markIgnore(Instance.new("ImageLabel"))
-            m.Name = "Mist_" .. tostring(mi)
-            m.AnchorPoint = Vector2.new(0.5, 0.5)
-            m.BackgroundTransparency = 1
-            m.BorderSizePixel = 0
-            m.Image = UI_TEX_MIST
-            m.ScaleType = Enum.ScaleType.Stretch
-            m.ImageColor3 = (mi % 2 == 1) and Color3.fromRGB(185, 58, 96) or Color3.fromRGB(128, 168, 228)
-            local baseTr = 0.84 + (mi % 2) * 0.04
-            m.ImageTransparency = baseTr
-            m.Size = UDim2.fromScale(0.52 + (mi % 2) * 0.14, 0.46 + (mi % 3) * 0.08)
-            m.Active = false
-            m.ZIndex = 2
-            m.Parent = backdropMistLayer
-            local startX, startY = (mi - 0.5) * 0.30, (mi <= 2) and (0.24 + mi * 0.08) or (0.64 + (mi - 2) * 0.09)
-            m.Position = UDim2.fromScale(startX, startY)
-            bgMistClouds[mi] = {
-                ui = m,
-                x = startX,
-                by = startY,
-                spd = 0.011 + (mi % 3) * 0.004,
-                ampY = 0.025,
-                phase = mi * 1.7,
-                baseTr = baseTr,
-                alt = (mi % 2 == 0),
-            }
+        local function twinkle(inst, name, base, depth, home, speed)
+            table.insert(lights, { inst = inst, name = name, base = base, depth = depth, home = home, speed = speed or rand:NextNumber(0.8, 2.6), phase = rand:NextNumber(0, 6.28) })
         end
 
-        local backdropSnowLayer = markIgnore(Instance.new("Frame"))
-        backdropSnowLayer.Name = "Nexara_BackdropSnowLayer"
-        backdropSnowLayer.Size = UDim2.fromScale(1, 1)
-        backdropSnowLayer.Position = UDim2.fromOffset(0, 0)
-        backdropSnowLayer.BackgroundTransparency = 1
-        backdropSnowLayer.BorderSizePixel = 0
-        backdropSnowLayer.Active = false
-        backdropSnowLayer.ClipsDescendants = true
-        backdropSnowLayer.ZIndex = 3
-        backdropSnowLayer.Visible = false
-        backdropSnowLayer.Parent = menuBackdrop
+        local function dots(parent, count)
+            for _ = 1, small and math.ceil(count / 2) or count do
+                local size, clear = rand:NextInteger(1, 10) > 8 and 3 or rand:NextInteger(1, 2), rand:NextNumber(0.15, 0.6)
+                twinkle(disc(parent, UDim2.fromScale(rand:NextNumber(), rand:NextNumber()), size, size, WHITE, clear, 2), "BackgroundTransparency", clear, 0.38, parent)
+            end
+        end
 
-        local backdropRainLayer = markIgnore(Instance.new("Frame"))
-        backdropRainLayer.Name = "Nexara_BackdropRainLayer"
-        backdropRainLayer.Size = UDim2.fromScale(1, 1)
-        backdropRainLayer.Position = UDim2.fromOffset(0, 0)
-        backdropRainLayer.BackgroundTransparency = 1
-        backdropRainLayer.BorderSizePixel = 0
-        backdropRainLayer.Active = false
-        backdropRainLayer.ClipsDescendants = true
-        backdropRainLayer.ZIndex = 4
-        backdropRainLayer.Visible = false
-        backdropRainLayer.Parent = menuBackdrop
+        local function sparkle(parent, position, size, z, home)
+            local host = art("Frame", { Name = "Sparkle", AnchorPoint = MIDDLE, Position = position, Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1, ZIndex = z, Parent = parent })
+            local glow = art("ImageLabel", { AnchorPoint = MIDDLE, Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1.7, 1.7), Image = TEX.Glow, ImageTransparency = 0.6, ZIndex = z, Parent = host })
+            for turn = 0, 90, 90 do
+                New("UIGradient", { Transparency = RAY, Parent = disc(host, UDim2.fromScale(0.5, 0.5), size * (turn == 90 and 1.25 or 0.9), math.max(1.5, size * 0.13), WHITE, 0, z + 1, turn) })
+            end
+            disc(host, UDim2.fromScale(0.5, 0.5), size * 0.24, size * 0.24, WHITE, 0, z + 2)
+            twinkle(glow, "ImageTransparency", 0.66, 0.22, home or parent)
+            twinkle(New("UIScale", { Parent = host }), "Scale", 0.94, 0.14, home or parent)
+        end
 
-        local function spawnBokehFlakes(targetParent, outList, count, speedScale, seedX, seedY, isBackdrop)
-            for i = 1, count do
-                local tier = (i <= math.floor(count * 0.45)) and 1 or ((i <= math.floor(count * 0.80)) and 2 or 3)
-                local sz
-                if isBackdrop then
-                    sz = (tier == 1) and (6 + (i % 4)) or ((tier == 2) and (13 + (i % 6)) or (24 + (i % 12)))
-                else
-                    sz = (tier == 1) and (5 + (i % 3)) or ((tier == 2) and (10 + (i % 5)) or (16 + (i % 6)))
+        local function constellation(parent, points, z)
+            for i, point in ipairs(points) do
+                local x, y, size = point[1], point[2], point[3]
+                local after = points[i + 1]
+                if after then
+                    local gap = Vector2.new(after[1] - x, after[2] - y)
+                    disc(parent, UDim2.new(point[4] or 0, x + gap.X / 2, point[5] or 0, y + gap.Y / 2), gap.Magnitude, 1.5, WHITE, 0.6, z, math.deg(math.atan2(gap.Y, gap.X)))
                 end
-                local baseTr = (tier == 1) and (0.44 + (i % 4) * 0.04) or ((tier == 2) and (0.18 + (i % 4) * 0.04) or (0.30 + (i % 4) * 0.05))
-                local spd = ((tier == 1) and (0.024 + (i % 5) * 0.004) or ((tier == 2) and (0.046 + (i % 5) * 0.006) or (0.072 + (i % 4) * 0.008))) * speedScale
-                local f = markIgnore(Instance.new("ImageLabel"))
-                f.Name = "Snow_" .. tostring(i)
-                f.AnchorPoint = Vector2.new(0.5, 0.5)
-                f.Size = UDim2.fromOffset(sz, sz)
-                f.BackgroundTransparency = 1
-                f.BorderSizePixel = 0
-                f.Image = UI_TEX_BOKEH
-                f.ScaleType = Enum.ScaleType.Stretch
-                f.ImageColor3 = (tier == 3 and (i % 3 == 0)) and Color3.fromRGB(255, 224, 236) or ((tier == 3) and WHITE or Color3.fromRGB(224, 240, 255))
-                f.ImageTransparency = baseTr
-                f.Active = false
-                f.ZIndex = 2 + tier
-                f.Parent = targetParent
-                local bx, by = ((i * seedX) % 1), ((i * seedY) % 1)
-                outList[i] = {
-                    ui = f,
-                    bx = bx,
-                    y = by,
-                    spd = spd,
-                    amp = (tier == 1 and 0.010 or (tier == 2 and 0.018 or 0.028)),
-                    freq = 0.52 + (i % 5) * 0.18,
-                    phase = i * 1.43,
-                    baseTr = baseTr,
-                    spin = 0,
-                }
-                f.Position = UDim2.fromScale(bx, by)
+                local position = UDim2.new(point[4] or 0, x, point[5] or 0, y)
+                if size > 6 then sparkle(parent, position, size, z + 1) else disc(parent, position, size, size, WHITE, 0, z + 1) end
             end
         end
 
-        local function ensureBackdropSnowBuilt()
-            if #bgFlakes > 0 then return end
-            local isMobS = (not Theme._mainIsCanvas) or (Config.PlatformMode == "Mobile")
-            spawnBokehFlakes(backdropSnowLayer, bgFlakes, isMobS and 20 or 44, 0.88, 0.7548776662, 0.5698402909, true)
+        local function comet(parent, length, z)
+            local inst = art("Frame", { AnchorPoint = MIDDLE, Size = UDim2.fromOffset(length, 1.6), BackgroundColor3 = WHITE, BackgroundTransparency = 1, Rotation = 155, ZIndex = z, Parent = parent })
+            New("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.85, 0.3), NumberSequenceKeypoint.new(1, 0) }), Parent = inst })
+            table.insert(comets, { inst = inst, home = parent, at = os.clock() + rand:NextNumber(1, 5) })
+        end
+        local function launch(star, now)
+            star.at = now + rand:NextNumber(3.5, 8)
+            local x, y, inst = rand:NextNumber(0.35, 1.05), rand:NextNumber(-0.05, 0.4), star.inst
+            inst.Position, inst.BackgroundTransparency = UDim2.fromScale(x, y), 0
+            Tween(inst, 1.1, { Position = UDim2.new(x, -420, y, 196), BackgroundTransparency = 1 }, Enum.EasingStyle.Sine)
         end
 
-        local function ensureBackdropRainBuilt()
-            if #bgRainDrops > 0 then return end
-            local rCount = ((not Theme._mainIsCanvas) or (Config.PlatformMode == "Mobile")) and 16 or 34
-            for i = 1, rCount do
-                local tier = (i <= math.floor(rCount * 0.45)) and 1 or ((i <= math.floor(rCount * 0.80)) and 2 or 3)
-                local w = (tier == 1) and 4 or ((tier == 2) and 7 or 11)
-                local h = (tier == 1) and (38 + (i % 4) * 8) or ((tier == 2) and (66 + (i % 4) * 12) or (98 + (i % 3) * 16))
-                local baseTr = (tier == 1) and 0.66 or ((tier == 2) and 0.42 or 0.28)
-                local spd = (tier == 1) and (0.48 + (i % 4) * 0.06) or ((tier == 2) and (0.78 + (i % 4) * 0.08) or (1.12 + (i % 3) * 0.10))
-                local r = markIgnore(Instance.new("ImageLabel"))
-                r.Name = "Rain_" .. tostring(i)
-                r.AnchorPoint = Vector2.new(0.5, 0.5)
-                r.BackgroundTransparency = 1
-                r.BorderSizePixel = 0
-                r.Image = UI_TEX_RAIN
-                r.ScaleType = Enum.ScaleType.Stretch
-                r.ImageColor3 = Color3.fromRGB(200, 232, 255)
-                r.ImageTransparency = baseTr
-                r.Size = UDim2.fromOffset(w, h)
-                r.Rotation = 9
-                r.Active = false
-                r.ZIndex = 3 + tier
-                r.Parent = backdropRainLayer
-                local rx, ry = ((i * 0.6180339887) % 1), ((i * 0.3819660113) % 1)
-                r.Position = UDim2.fromScale(rx, ry)
-                bgRainDrops[i] = { ui = r, x = rx, y = ry, spd = spd, baseTr = baseTr, tier = tier }
-            end
+        local backdrop = art("Frame", {
+            Name = "Nexara_MenuBackdrop", Position = UDim2.fromOffset(0, -64), Size = UDim2.new(1, 0, 1, 64), ClipsDescendants = true, ZIndex = -10, Visible = false, Parent = ScreenGui,
+        })
+        local shades = {}
+        for _, side in ipairs({ { 0, 0, 1, 0.24, 90 }, { 0, 0.74, 1, 0.26, -90 }, { 0, 0, 0.18, 1, 0 }, { 0.82, 0, 0.18, 1, 180 } }) do
+            local shade = art("Frame", { Position = UDim2.fromScale(side[1], side[2]), Size = UDim2.fromScale(side[3], side[4]), BackgroundColor3 = rgb(0, 1, 4), ZIndex = 1, Parent = backdrop })
+            New("UIGradient", { Rotation = side[5], Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.55, 0.55), NumberSequenceKeypoint.new(1, 1) }), Parent = shade })
+            table.insert(shades, shade)
         end
+        local mist, night = layer("Mist", 2, backdrop), layer("Stars", 3, backdrop)
 
-        local function getBackdropAtmoColors()
-            local w = Config.WorldCustom_Weather or "None"
-            if w == "Rain" and (Config.SelectedWorldPreset or "") == "Cyber_Violet" then
-                return Color3.fromRGB(165, 108, 255), Color3.fromRGB(96, 224, 255), Color3.fromRGB(208, 178, 255), Color3.fromRGB(122, 232, 255)
-            elseif w == "Rain" then
-                return Color3.fromRGB(130, 182, 238), Color3.fromRGB(92, 146, 212), Color3.fromRGB(215, 238, 255), Color3.fromRGB(158, 210, 252)
-            elseif w == "Sakura" then
-                return Color3.fromRGB(242, 138, 196), Color3.fromRGB(198, 92, 158), nil, nil
-            elseif w == "Embers" then
-                return Color3.fromRGB(235, 112, 46), Color3.fromRGB(190, 52, 28), nil, nil
-            elseif w == "Fireflies" then
-                return Color3.fromRGB(68, 214, 178), Color3.fromRGB(124, 228, 138), nil, nil
-            elseif w == "Ash" then
-                return Color3.fromRGB(195, 48, 72), Color3.fromRGB(128, 42, 58), nil, nil
-            elseif w == "Snow" then
-                return Color3.fromRGB(148, 194, 248), Color3.fromRGB(204, 228, 255), nil, nil
-            elseif xmasActive then
-                return Color3.fromRGB(185, 52, 92), Color3.fromRGB(128, 168, 228), nil, nil
-            end
-            return nil, nil, nil, nil
+        local function cloud(parent, x, y, width, height, clear)
+            table.insert(clouds, {
+                x = x, y = y, clear = clear, home = parent, speed = rand:NextNumber(0.008, 0.016), phase = rand:NextNumber(0, 6),
+                inst = art("ImageLabel", { AnchorPoint = MIDDLE, Position = UDim2.fromScale(x, y), Size = UDim2.fromScale(width, height), Image = TEX.Mist, ImageTransparency = clear, ZIndex = 1, Parent = parent }),
+            })
         end
+        for i = 1, 4 do cloud(mist, (i - 0.5) * 0.3, i <= 2 and 0.24 + i * 0.08 or 0.46 + i * 0.09, 0.52 + i % 2 * 0.14, 0.46 + i % 3 * 0.08, 0.84 + i % 2 * 0.04) end
 
-        local function syncBackdropVisual()
-            if not menuBackdrop or not menuBackdrop.Parent or not MainFrame then return end
-            local vis = (MainFrame.Visible == true)
-            if menuBackdrop.Visible ~= vis then menuBackdrop.Visible = vis end
-            if not vis then return end
-            local w, pr = Config.WorldCustom_Weather or "None", Config.SelectedWorldPreset or ""
-            menuBackdrop.BackgroundColor3 = xmasActive and Color3.fromRGB(7, 4, 11) or Color3.fromRGB(4, 6, 12)
-            local alpha = (Theme._mainIsCanvas and (1 - math.clamp(MainFrame.GroupTransparency, 0, 1))) or 1
-            menuBackdrop.BackgroundTransparency = 1 - (0.54 * alpha)
-            local vigTr = 1 - (0.78 * alpha)
-            for i = 1, #backdropVigs do
-                backdropVigs[i].BackgroundTransparency = vigTr
-            end
-            local showSnow, showRain = xmasActive or (w == "Snow"), (w == "Rain")
-            local showMist = Theme._mainIsCanvas and (xmasActive or (w ~= "None"))
-            if showSnow then ensureBackdropSnowBuilt() end
-            if showRain then ensureBackdropRainBuilt() end
-            backdropSnowLayer.Visible = showSnow
-            backdropRainLayer.Visible = showRain
-            backdropMistLayer.Visible = showMist
-
-            local key = tostring(xmasActive) .. "|" .. tostring(w) .. "|" .. tostring(pr)
-            if key ~= lastBgWeatherKey then
-                lastBgWeatherKey = key
-                local m1, m2, r1, r2 = getBackdropAtmoColors()
-                if m1 and m2 then
-                    for i = 1, #bgMistClouds do
-                        bgMistClouds[i].ui.ImageColor3 = bgMistClouds[i].alt and m2 or m1
-                    end
-                end
-                if r1 and r2 then
-                    for i = 1, #bgRainDrops do
-                        bgRainDrops[i].ui.ImageColor3 = (i % 2 == 0) and r2 or r1
-                    end
-                end
-            end
-        end
-
-        ConnectUI(MainFrame:GetPropertyChangedSignal("Visible"), syncBackdropVisual)
-        if Theme._mainIsCanvas then
-            ConnectUI(MainFrame:GetPropertyChangedSignal("GroupTransparency"), syncBackdropVisual)
-        end
-        syncBackdropVisual()
-
-        local function syncCrestTransform()
-            if not outerCrest or not outerCrest.Parent or not MainFrame then return end
-            local vis = xmasActive and MainFrame.Visible and ((not UIState.Animating) and ((not Theme._mainIsCanvas) or (MainFrame.GroupTransparency < 0.55)))
-            if outerCrest.Visible ~= vis then outerCrest.Visible = vis end
-            if not vis then return end
-            local fw, fh = MainFrame.Size.X.Offset, MainFrame.Size.Y.Offset
-            if fw <= 0 then fw = 900 end
-            if fh <= 0 then fh = 560 end
-            local padX, padY = 148, 104
-            local wantOuter = UDim2.fromOffset(fw + padX, fh + padY)
-            if outerCrest.Size ~= wantOuter then outerCrest.Size = wantOuter end
-            if crestInner then
-                local wantInner = UDim2.fromOffset(fw, fh)
-                if crestInner.Size ~= wantInner then crestInner.Size = wantInner end
-            end
-            if outerCrest.Position ~= MainFrame.Position then
-                outerCrest.Position = MainFrame.Position
-            end
-            if crestScale and MainScale then
-                local sc = MainScale.Scale
-                if crestScale.Scale ~= sc then crestScale.Scale = sc end
-            end
-        end
-        Theme._syncCrestTransform = syncCrestTransform
-
-        local twinkleStars = {}
-
-        local function decorHost(name, parent, pos, anchor, size, z, rotation)
-            local host = markIgnore(Instance.new("Frame"))
-            host.Name = name
-            host.AnchorPoint = anchor
-            host.Position = pos
-            host.Size = size
-            host.Rotation = rotation or 0
-            host.BackgroundTransparency = 1
-            host.BorderSizePixel = 0
-            host.Active = false
-            host.ClipsDescendants = false
-            host.ZIndex = z
-            host.Parent = parent
-            return host
-        end
-
-        local function buildSnowdrift(parent, pos, anchor, wPx, hPx, zBase, lobes, drips)
-            local host = decorHost("Snowdrift", parent, pos, anchor, UDim2.fromOffset(wPx, hPx), zBase)
-
-            local mobLod, stamps, nLobes = (not Theme._mainIsCanvas), {}, #lobes
-            for i = 1, nLobes do
-                local a = lobes[i]
-                local aw = math.min(a[3], math.max(a[4] * 1.48, 5))
-                if i < nLobes then
-                    local b = lobes[i + 1]
-                    local bw, dx, dy = math.min(b[3], math.max(b[4] * 1.48, 5)), b[1] - a[1], b[2] - a[2]
-                    local dist = math.sqrt(dx * dx + dy * dy)
-                    local segs = mobLod and math.clamp(math.floor(dist / 13 + 0.5), 1, 2) or math.clamp(math.floor(dist / 7.5 + 0.5), 1, 4)
-                    local slopeDeg = (dist > 1) and math.clamp(math.deg(math.atan2(dy, dx)), -55, 55) or 0
-                    for s = 0, segs - 1 do
-                        local t = s / segs
-                        local ct, sx = 0.5 - 0.5 * math.cos(t * 3.1415926), a[1] + dx * t
-                        local sy, sh = a[2] + dy * ct, a[4] + (b[4] - a[4]) * ct
-                        stamps[#stamps + 1] = { sx, sy, aw + (bw - aw) * ct, sh, false, slopeDeg * 0.45 }
-                    end
-                else
-                    stamps[#stamps + 1] = { a[1], a[2], aw, a[4], false, 0 }
-                end
-            end
-            if drips then
-                for i = 1, #drips do
-                    local d = drips[i]
-                    local dx, dy, dw, dh = d[1], d[2], d[3], d[4]
-                    stamps[#stamps + 1] = { dx, dy + dh * 0.08, math.max(4, dw * 1.95), math.max(4.5, dh * 0.30), true, 0 }
-                    stamps[#stamps + 1] = { dx, dy + dh * 0.28, math.max(3.5, dw * 1.25), math.max(4.5, dh * 0.36), true, 0 }
-                    stamps[#stamps + 1] = { dx, dy + dh * 0.54, math.max(3, dw * 0.85), math.max(4.5, dh * 0.40), true, 0 }
-                    stamps[#stamps + 1] = { dx, dy + dh * 0.80, math.max(3.2, dw * 0.92), math.max(3.8, dw * 1.05), true, 0 }
-                end
-            end
-
-            local function putStamp(x, y, w, h, col, tr, z, rot)
-                if w < 2 or h < 2 then return end
-                local p = markIgnore(Instance.new("Frame"))
-                p.AnchorPoint = Vector2.new(0.5, 0.5)
-                p.Position = UDim2.fromOffset(x, y)
-                p.Size = UDim2.fromOffset(w, h)
-                if rot and rot ~= 0 then p.Rotation = rot end
-                p.BackgroundColor3 = col
-                p.BackgroundTransparency = tr
-                p.BorderSizePixel = 0
-                p.Active = false
-                p.ZIndex = z
-                p.Parent = host
-                markIgnore(Instance.new("UICorner", p)).CornerRadius = UDim.new(1, 0)
-            end
-
-            if not mobLod then
-                for i = 1, #stamps do
-                    local b = stamps[i]
-                    putStamp(b[1] + 0.8, b[2] + (b[5] and 2.0 or 2.8), b[3] + 2.2, b[4] + 2.2, Color3.fromRGB(8, 3, 16), b[5] and 0.52 or 0.46, zBase, b[6])
-                end
-            end
-            for i = 1, #stamps do
-                local b = stamps[i]
-                putStamp(b[1], b[2] + (b[5] and 0.8 or 1.3), b[3], b[4], Color3.fromRGB(146, 158, 198), 0, zBase + 1, b[6])
-            end
-            if not mobLod then
-                for i = 1, #stamps do
-                    local b = stamps[i]
-                    putStamp(b[1] - 0.2, b[2] + (b[5] and 0.1 or 0.4), math.max(2, b[3] - 0.8), math.max(2, b[4] - 0.8), Color3.fromRGB(204, 214, 238), 0, zBase + 2, b[6])
-                end
-            end
-            for i = 1, #stamps do
-                local b = stamps[i]
-                putStamp(b[1] - 0.4, b[2] - (b[5] and 0.5 or 0.4), math.max(2, b[3] - 1.8), math.max(2, b[4] - (b[5] and 1.8 or 1.6)), Color3.fromRGB(242, 246, 255), 0, zBase + 3, b[6])
-            end
-            for i = 1, #stamps do
-                local b = stamps[i]
-                if (not b[5]) and b[4] >= 5.2 then
-                    putStamp(b[1] - 0.6, b[2] - 1.5, math.max(2, b[3] - 3.4), math.max(2, b[4] - 3.0), WHITE, 0, zBase + 4, b[6])
-                elseif b[5] and b[3] >= 3.5 and b[4] >= 4.2 then
-                    putStamp(b[1] - 0.6, b[2] - 1.0, math.max(1.8, b[3] - 1.8), math.max(2, b[4] - 2.0), WHITE, 0, zBase + 4, b[6])
-                end
-            end
-            return host
-        end
-
-        local function buildSparkleStar(parent, pos, sizePx, tintCol, zIdx, animatePhase)
-            local host = markIgnore(Instance.new("Frame"))
-            host.Name = "XmasStar"
-            host.AnchorPoint = Vector2.new(0.5, 0.5)
-            host.Position = pos
-            host.Size = UDim2.fromOffset(sizePx, sizePx)
-            host.BackgroundTransparency = 1
-            host.BorderSizePixel = 0
-            host.Active = false
-            host.ZIndex = zIdx
-            host.Parent = parent
-
-            local col, halo = tintCol or Color3.fromRGB(255, 244, 248), markIgnore(Instance.new("ImageLabel"))
-            halo.AnchorPoint = Vector2.new(0.5, 0.5)
-            halo.Position = UDim2.fromScale(0.5, 0.5)
-            halo.Size = UDim2.fromOffset(math.max(8, math.ceil(sizePx * 1.65)), math.max(8, math.ceil(sizePx * 1.65)))
-            halo.BackgroundTransparency = 1
-            halo.BorderSizePixel = 0
-            halo.Image = UI_TEX_BOKEH
-            halo.ImageColor3 = col
-            halo.ImageTransparency = 0.52
-            halo.Active = false
-            halo.ZIndex = zIdx
-            halo.Parent = host
-
-            local rayT = math.max(2, math.floor(sizePx * 0.16 + 0.5))
-            local function makeRay(w, h, rot, trBase)
-                local r = markIgnore(Instance.new("Frame"))
-                r.AnchorPoint = Vector2.new(0.5, 0.5)
-                r.Position = UDim2.fromScale(0.5, 0.5)
-                r.Size = UDim2.fromOffset(w, h)
-                r.Rotation = rot
-                r.BackgroundColor3 = WHITE
-                r.BackgroundTransparency = trBase or 0
-                r.BorderSizePixel = 0
-                r.Active = false
-                r.ZIndex = zIdx + 1
-                r.Parent = host
-                markIgnore(Instance.new("UICorner", r)).CornerRadius = UDim.new(1, 0)
-                local g = markIgnore(Instance.new("UIGradient"))
-                g.Rotation = (h > w) and 90 or 0
-                g.Transparency = NumberSequence.new({
-                    NumberSequenceKeypoint.new(0.0, 1.0),
-                    NumberSequenceKeypoint.new(0.26, 0.25),
-                    NumberSequenceKeypoint.new(0.5, 0.0),
-                    NumberSequenceKeypoint.new(0.74, 0.25),
-                    NumberSequenceKeypoint.new(1.0, 1.0),
+        local function fall(kind)
+            local rule = FALL[kind]
+            local home = layer(kind, 4, backdrop)
+            falling[kind] = { home = home }
+            for i = 1, rule.count do
+                local tier = i <= rule.count * 0.45 and 1 or i <= rule.count * 0.8 and 2 or 3
+                local size, x, y = rule.sizes[tier], rand:NextNumber(), rand:NextNumber()
+                table.insert(falling[kind], {
+                    x = x, y = y, speed = rule.speed[tier] * rand:NextNumber(0.85, 1.15), clear = rule.clear[tier], phase = rand:NextNumber(0, 6),
+                    inst = art("ImageLabel", {
+                        AnchorPoint = MIDDLE, Position = UDim2.fromScale(x, y), Size = UDim2.fromOffset(size[1], size[2]), Image = rule.image, ImageTransparency = rule.clear[tier],
+                        ImageColor3 = rgb(222, 238, 255), Rotation = rule.turn, ZIndex = 3 + tier, Parent = home,
+                    }),
                 })
-                g.Parent = r
             end
-            makeRay(sizePx, rayT, 0, 0)
-            makeRay(rayT, sizePx, 0, 0)
-            if sizePx >= 13 then
-                local diagLen = math.floor(sizePx * 0.46)
-                makeRay(diagLen, 1, 45, 0.36)
-                makeRay(diagLen, 1, -45, 0.36)
-            end
-
-            local core, cSz = markIgnore(Instance.new("Frame")), math.max(2, math.floor(sizePx * 0.26))
-            core.AnchorPoint = Vector2.new(0.5, 0.5)
-            core.Position = UDim2.fromScale(0.5, 0.5)
-            core.Size = UDim2.fromOffset(cSz, cSz)
-            core.BackgroundColor3 = WHITE
-            core.BackgroundTransparency = 0
-            core.BorderSizePixel = 0
-            core.Active = false
-            core.ZIndex = zIdx + 2
-            core.Parent = host
-            markIgnore(Instance.new("UICorner", core)).CornerRadius = UDim.new(1, 0)
-
-            if animatePhase then
-                local sc = markIgnore(Instance.new("UIScale"))
-                sc.Scale = 1
-                sc.Parent = host
-                twinkleStars[#twinkleStars + 1] = {
-                    halo = halo,
-                    sc = sc,
-                    phase = animatePhase,
-                    speed = 1.65 + (animatePhase % 3) * 0.42,
-                }
-            end
-            return host
         end
 
-        local function buildHollySprig(parent, pos, anchor, sc, zBase)
-            local host = decorHost("HollySprig", parent, pos, anchor, UDim2.fromOffset(math.ceil(50 * sc), math.ceil(40 * sc)), zBase)
-
-            local cx, cy = 25 * sc, 20 * sc
-            local function putLeaf(ox, oy, w, h, rot)
-                local wrap = markIgnore(Instance.new("Frame"))
-                wrap.AnchorPoint = Vector2.new(0.5, 0.5)
-                wrap.Position = UDim2.fromOffset(cx + ox * sc, cy + oy * sc)
-                wrap.Size = UDim2.fromOffset(math.max(6, w * sc), math.max(4, h * sc))
-                wrap.Rotation = rot
-                wrap.BackgroundTransparency = 1
-                wrap.BorderSizePixel = 0
-                wrap.Active = false
-                wrap.ZIndex = zBase
-                wrap.Parent = host
-
-                local function lobe(lx, ly, lw, lh, lr, colTop, colBot, tr, z)
-                    local p = markIgnore(Instance.new("Frame"))
-                    p.AnchorPoint = Vector2.new(0.5, 0.5)
-                    p.Position = UDim2.fromScale(lx, ly)
-                    p.Size = UDim2.fromScale(lw, lh)
-                    if lr ~= 0 then p.Rotation = lr end
-                    p.BackgroundColor3 = colTop
-                    p.BackgroundTransparency = tr or 0
-                    p.BorderSizePixel = 0
-                    p.Active = false
-                    p.ZIndex = z
-                    p.Parent = wrap
-                    markIgnore(Instance.new("UICorner", p)).CornerRadius = UDim.new(0.45, 0)
-                    if colBot then
-                        local lg = markIgnore(Instance.new("UIGradient"))
-                        lg.Rotation = 35
-                        lg.Color = ColorSequence.new({
-                            ColorSequenceKeypoint.new(0.0, colTop),
-                            ColorSequenceKeypoint.new(0.55, Color3.fromRGB(32, 124, 66)),
-                            ColorSequenceKeypoint.new(1.0, colBot),
-                        })
-                        lg.Parent = p
-                    end
-                end
-                lobe(0.54, 0.62, 1.04, 0.96, 0, Color3.fromRGB(6, 12, 10), nil, 0.45, zBase)
-                lobe(0.50, 0.50, 1.02, 0.90, 0, Color3.fromRGB(10, 46, 26), nil, 0, zBase + 1)
-                lobe(0.44, 0.24, 0.52, 0.56, -24, Color3.fromRGB(88, 198, 114), Color3.fromRGB(18, 72, 40), 0, zBase + 2)
-                lobe(0.44, 0.76, 0.52, 0.56, 24,  Color3.fromRGB(66, 172, 96),  Color3.fromRGB(14, 58, 34), 0, zBase + 2)
-                lobe(0.52, 0.50, 0.96, 0.72, 0,   Color3.fromRGB(98, 212, 122), Color3.fromRGB(18, 74, 42), 0, zBase + 3)
-                local vein = markIgnore(Instance.new("Frame"))
-                vein.AnchorPoint = Vector2.new(0.5, 0.5)
-                vein.Position = UDim2.fromScale(0.52, 0.50)
-                vein.Size = UDim2.new(0.74, 0, 0, math.max(1, math.floor(1.4 * sc)))
-                vein.BackgroundColor3 = Color3.fromRGB(178, 244, 186)
-                vein.BackgroundTransparency = 0.42
-                vein.BorderSizePixel = 0
-                vein.Active = false
-                vein.ZIndex = zBase + 4
-                vein.Parent = wrap
-                markIgnore(Instance.new("UICorner", vein)).CornerRadius = UDim.new(1, 0)
+        local function shown() return Theme._mainIsCanvas and 1 - MainFrame.GroupTransparency or 1 end
+        local function syncBackdrop()
+            backdrop.Visible = MainFrame.Visible
+            if not MainFrame.Visible then return end
+            local weather, alpha = Config.WorldCustom_Weather or "None", shown()
+            local tint = weather == "Rain" and Config.SelectedWorldPreset == "Cyber_Violet" and "Cyber_Violet" or MIST[weather] and weather or starry and "Stars" or "None"
+            backdrop.BackgroundColor3, backdrop.BackgroundTransparency = starry and rgb(3, 3, 5) or rgb(4, 6, 12), 1 - 0.54 * alpha
+            for _, shade in ipairs(shades) do shade.BackgroundTransparency = 1 - 0.78 * alpha end
+            local heavy = Theme._isMobilePlatform and Theme._isMobilePlatform() or small
+            for kind in pairs(FALL) do
+                local on = weather == kind and not heavy
+                if on and not falling[kind] then fall(kind) end
+                if falling[kind] then falling[kind].home.Visible = on end
             end
-
-            if sc >= 0.75 then
-                putLeaf(-10, -7, 24, 13, -40)
-                putLeaf(10, -6, 24, 13, 24)
-                putLeaf(8, 9, 22, 12, 68)
-            else
-                putLeaf(-7, -4, 22, 12, -34)
-                putLeaf(8, 2, 20, 11, 34)
+            mist.Visible, night.Visible = tint ~= "None" and not heavy, starry
+            if mood == tint .. weather then return end
+            mood = tint .. weather
+            for i, item in ipairs(MIST[tint] and clouds or {}) do
+                if item.home == mist then item.inst.ImageColor3 = MIST[tint][i % 2 + 1] end
             end
-
-            local function putBerry(ox, oy, d)
-                local dd = math.max(4, math.floor(d * sc + 0.5))
-                local bx, by = cx + ox * sc, cy + oy * sc
-                local sh = markIgnore(Instance.new("Frame"))
-                sh.AnchorPoint = Vector2.new(0.5, 0.5)
-                sh.Position = UDim2.fromOffset(bx + 1, by + 1.6)
-                sh.Size = UDim2.fromOffset(dd + 2, dd + 2)
-                sh.BackgroundColor3 = Color3.fromRGB(12, 4, 12)
-                sh.BackgroundTransparency = 0.42
-                sh.BorderSizePixel = 0
-                sh.Active = false
-                sh.ZIndex = zBase + 5
-                sh.Parent = host
-                markIgnore(Instance.new("UICorner", sh)).CornerRadius = UDim.new(1, 0)
-
-                local b = markIgnore(Instance.new("Frame"))
-                b.AnchorPoint = Vector2.new(0.5, 0.5)
-                b.Position = UDim2.fromOffset(bx, by)
-                b.Size = UDim2.fromOffset(dd, dd)
-                b.BackgroundColor3 = Color3.fromRGB(132, 10, 32)
-                b.BorderSizePixel = 0
-                b.Active = false
-                b.ZIndex = zBase + 6
-                b.Parent = host
-                markIgnore(Instance.new("UICorner", b)).CornerRadius = UDim.new(1, 0)
-
-                local inner = markIgnore(Instance.new("Frame"))
-                inner.AnchorPoint = Vector2.new(0.5, 0.5)
-                inner.Position = UDim2.fromScale(0.45, 0.43)
-                inner.Size = UDim2.fromScale(0.78, 0.78)
-                inner.BackgroundColor3 = Color3.fromRGB(246, 36, 68)
-                inner.BorderSizePixel = 0
-                inner.Active = false
-                inner.ZIndex = zBase + 7
-                inner.Parent = b
-                markIgnore(Instance.new("UICorner", inner)).CornerRadius = UDim.new(1, 0)
-
-                local spec, spSz = markIgnore(Instance.new("Frame")), math.max(1.8, dd * 0.30)
-                spec.AnchorPoint = Vector2.new(0.5, 0.5)
-                spec.Position = UDim2.fromScale(0.32, 0.28)
-                spec.Size = UDim2.fromOffset(spSz, spSz)
-                spec.BackgroundColor3 = Color3.fromRGB(255, 246, 250)
-                spec.BackgroundTransparency = 0.06
-                spec.BorderSizePixel = 0
-                spec.Active = false
-                spec.ZIndex = zBase + 8
-                spec.Parent = b
-                markIgnore(Instance.new("UICorner", spec)).CornerRadius = UDim.new(1, 0)
-            end
-
-            if sc >= 0.75 then
-                putBerry(-4.2, 1.4, 10)
-                putBerry(3.8, 2.2, 10)
-                putBerry(0, -4.0, 10.5)
-            else
-                putBerry(-2.5, 0.8, 9.2)
-                putBerry(3.2, -1.6, 8.8)
-            end
-            return host
         end
 
-        local function buildSantaHat(parent, pos, anchor, sc, rotDeg, zBase, flipRight)
-            local wPx, hPx = math.ceil(66 * sc), math.ceil(50 * sc)
-            local host = decorHost("SantaHat", parent, pos, anchor, UDim2.fromOffset(wPx, hPx), zBase, rotDeg)
+        local function syncCrest()
+            if not crest then return end
+            crest.host.Visible = starry and MainFrame.Visible and (Theme._mainIsCanvas or not UIState.Animating)
+            if not crest.host.Visible then return end
+            local size = MainFrame.Size
+            crest.host.Size, crest.host.Position = size + UDim2.fromOffset(170, 130), MainFrame.Position
+            crest.room.Size, crest.scale.Scale = size, MainScale.Scale
+            if Theme._mainIsCanvas then crest.host.GroupTransparency = MainFrame.GroupTransparency end
+        end
+        Theme._syncCrestTransform = syncCrest
 
-            local function fx(x)
-                return (flipRight and (66 - x) or x) * sc
-            end
-            local function putOval(x, y, w, h, col, tr, z, rot)
-                local ww, hh = math.max(2, w * sc), math.max(2, h * sc)
-                local p = markIgnore(Instance.new("Frame"))
-                p.AnchorPoint = Vector2.new(0.5, 0.5)
-                p.Position = UDim2.fromOffset(fx(x), y * sc)
-                p.Size = UDim2.fromOffset(ww, hh)
-                p.Rotation = (flipRight and -(rot or 0) or (rot or 0))
-                p.BackgroundColor3 = col
-                p.BackgroundTransparency = tr
-                p.BorderSizePixel = 0
-                p.Active = false
-                p.ZIndex = z
-                p.Parent = host
-                markIgnore(Instance.new("UICorner", p)).CornerRadius = UDim.new(1, 0)
-            end
+        local function buildCrest()
+            local host = art(Theme._mainIsCanvas and "CanvasGroup" or "Frame", { Name = "Nexara_StarCrest", AnchorPoint = MIDDLE, BackgroundTransparency = 1, ZIndex = MainFrame.ZIndex + 12, Visible = false, Parent = ScreenGui })
+            local room = art("Frame", { AnchorPoint = MIDDLE, Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Parent = host })
+            crest = { host = host, room = room, scale = New("UIScale", { Parent = host }) }
 
-            local crownLobes = {
-                { 37, 29, 36, 23, -6  },
-                { 34, 20, 31, 21, -14 },
-                { 26, 15, 25, 18, -24 },
-                { 18, 15, 18, 15, -36 },
-                { 12, 20, 13, 13, -48 },
-            }
-            for i = 1, #crownLobes do
-                local c = crownLobes[i]
-                putOval(c[1] + 1, c[2] + 2.8, c[3] + 3, c[4] + 3, Color3.fromRGB(10, 4, 14), 0.45, zBase, c[5])
+            local glow = art("ImageLabel", { AnchorPoint = MIDDLE, Position = UDim2.fromOffset(-7, -9), Size = UDim2.fromOffset(120, 120), Image = TEX.Glow, ImageTransparency = 0.8, Parent = room })
+            twinkle(glow, "ImageTransparency", 0.82, 0.08, host, 0.9)
+            for i = 0, small and 24 or 48 do
+                local part = i / (small and 24 or 48)
+                local turn, width = math.rad(20 + 250 * part), math.sin(math.pi * part) * 17 + 0.6
+                local reach = 27 - width / 2
+                disc(room, UDim2.fromOffset(math.cos(turn) * reach - 7, math.sin(turn) * reach - 9), width, width, WHITE:Lerp(rgb(190, 190, 204), part * 0.7), 0, 3)
             end
-            for i = 1, #crownLobes do
-                local c = crownLobes[i]
-                putOval(c[1], c[2] + 0.6, c[3] + 1.4, c[4] + 1.4, Color3.fromRGB(78, 10, 26), 0, zBase + 1, c[5])
-            end
-            for i = 1, #crownLobes do
-                local c = crownLobes[i]
-                putOval(c[1], c[2] + 0.9, c[3] - 0.6, c[4] - 0.6, Color3.fromRGB(152, 14, 38), 0, zBase + 2, c[5])
-            end
-            for i = 1, #crownLobes do
-                local c = crownLobes[i]
-                putOval(c[1] - 0.5, c[2] - 0.6, c[3] - 2.6, c[4] - 2.4, Color3.fromRGB(224, 30, 62), 0, zBase + 3, c[5])
-            end
-            putOval(24, 23, 15, 6, Color3.fromRGB(132, 10, 32), 0.48, zBase + 4, -22)
-            putOval(32, 14, 21, 9, Color3.fromRGB(252, 98, 128), 0.22, zBase + 4, -18)
-            putOval(20, 13, 12, 6, Color3.fromRGB(255, 152, 174), 0.30, zBase + 4, -28)
+            sparkle(room, UDim2.fromOffset(2, -13), 17, 5, host)
 
-            local brim = {
-                { 17, 36, 13, 11 },
-                { 24, 35, 15, 12 },
-                { 31, 34, 16, 13 },
-                { 39, 34, 16, 13 },
-                { 46, 35, 15, 12 },
-                { 53, 35, 14, 11 },
-                { 58, 36, 10, 9  },
-            }
-            for i = 1, #brim do
-                local b = brim[i]
-                putOval(b[1] + 0.8, b[2] + 2.2, b[3] + 2.4, b[4] + 2.4, Color3.fromRGB(8, 4, 14), 0.44, zBase + 5, 0)
-            end
-            for i = 1, #brim do
-                local b = brim[i]
-                putOval(b[1], b[2] + 1.1, b[3], b[4], Color3.fromRGB(152, 164, 202), 0, zBase + 6, 0)
-            end
-            for i = 1, #brim do
-                local b = brim[i]
-                putOval(b[1], b[2], b[3] - 1.2, b[4] - 1.2, Color3.fromRGB(234, 240, 252), 0, zBase + 7, 0)
-            end
-            for i = 1, #brim do
-                local b = brim[i]
-                putOval(b[1] - 0.5, b[2] - 1.4, b[3] - 3.4, b[4] - 3.2, WHITE, 0, zBase + 8, 0)
-            end
+            constellation(room, { { 58, -8, 4 }, { 92, -20, 12 }, { 134, -9, 3 }, { 172, -15, 4 }, { 214, -4, 9 } }, 3)
+            constellation(room, { { -214, -6, 4, 1 }, { -168, -17, 10, 1 }, { -118, -8, 3, 1 }, { -72, -22, 5, 1 }, { -4, -4, 34, 1 }, { 20, 52, 4, 1 }, { 12, 104, 12, 1 }, { 26, 150, 3, 1 } }, 3)
+            constellation(room, { { -14, -210, 3, 0, 1 }, { -24, -164, 12, 0, 1 }, { -12, -118, 4, 0, 1 } }, 3)
+            constellation(room, { { 78, 6, 4, 0, 1 }, { 120, 15, 9, 0, 1 }, { 168, 5, 3, 0, 1 } }, 3)
+            constellation(room, { { -196, 6, 3, 1, 1 }, { -146, 14, 10, 1, 1 }, { -86, 6, 4, 1, 1 } }, 3)
 
-            putOval(9, 28, 15, 15, Color3.fromRGB(8, 4, 14), 0.44, zBase + 5, 0)
-            putOval(8, 27, 13.5, 13.5, Color3.fromRGB(154, 166, 204), 0, zBase + 6, 0)
-            putOval(7.5, 26.2, 11.8, 11.8, Color3.fromRGB(238, 244, 254), 0, zBase + 7, 0)
-            putOval(6.8, 25.0, 8.6, 8.6, WHITE, 0, zBase + 8, 0)
-            return host
+            local cat = art("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0, -11, 1, 9), Size = UDim2.fromOffset(66, 60), BackgroundTransparency = 1, ZIndex = 20, Parent = room })
+            for _, p in ipairs(CAT) do
+                local part = disc(cat, UDim2.fromOffset(p[1] * 0.94, p[2] * 0.94), p[3] * 0.94, p[4] * 0.94, rgb(p[5]), p[6], 20 + p[7], p[8], p[9])
+                if p[10] then art("UIStroke", { Color = INK, Thickness = p[10], Parent = part }) end
+            end
+            sparkle(cat, UDim2.fromOffset(33, 50.5), 9, 30, host)
+
+            local planet = art("Frame", { AnchorPoint = MIDDLE, Position = UDim2.new(1, 0, 1, -8), Size = UDim2.fromOffset(84, 84), BackgroundTransparency = 1, Rotation = -20, ZIndex = 20, Parent = room })
+            local beads = small and 36 or 72
+            for i = 1, beads do
+                local turn = 2 * math.pi * i / beads
+                local near = math.sin(turn)
+                disc(planet, UDim2.fromOffset(42 + math.cos(turn) * 39, 42 + near * 9), 2.6, 2.6, WHITE, 0.35 - near * 0.35, near > 0 and 22 or 20)
+            end
+            New("UIGradient", { Rotation = 70, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, WHITE), ColorSequenceKeypoint.new(0.5, rgb(150, 150, 162)), ColorSequenceKeypoint.new(1, rgb(34, 34, 42)) }), Parent = disc(planet, UDim2.fromScale(0.5, 0.5), 42, 42, WHITE, 0, 21) })
+            sparkle(room, UDim2.new(1, 34, 1, -52), 11, 3, host)
+            for _, name in ipairs({ "Position", "Size", "Visible" }) do ConnectUI(MainFrame:GetPropertyChangedSignal(name), syncCrest) end
+            ConnectUI(MainScale:GetPropertyChangedSignal("Scale"), syncCrest)
         end
 
-        local function buildChibiXmasCat(parent, pos, anchor, sc, zBase)
-            local host = decorHost("XmasChibiCat", parent, pos, anchor, UDim2.fromOffset(math.ceil(70 * sc), math.ceil(64 * sc)), zBase)
-
-            local function putPart(x, y, w, h, col, tr, z, rot, cornerR, strokeCol, strokeTh)
-                local p = markIgnore(Instance.new("Frame"))
-                p.AnchorPoint = Vector2.new(0.5, 0.5)
-                p.Position = UDim2.fromOffset(x * sc, y * sc)
-                p.Size = UDim2.fromOffset(math.max(2, w * sc), math.max(2, h * sc))
-                if rot and rot ~= 0 then p.Rotation = rot end
-                p.BackgroundColor3 = col
-                p.BackgroundTransparency = tr or 0
-                p.BorderSizePixel = 0
-                p.Active = false
-                p.ZIndex = z
-                p.Parent = host
-                markIgnore(Instance.new("UICorner", p)).CornerRadius = UDim.new(cornerR or 1, 0)
-                if strokeCol then
-                    local st = markIgnore(Instance.new("UIStroke"))
-                    st.Color = strokeCol
-                    st.Thickness = (strokeTh or 1.4) * sc
-                    st.Parent = p
-                end
-                return p
+        local function buildSky()
+            dots(night, 60)
+            for _, at in ipairs({ { 0.07, 0.3, 14 }, { 0.16, 0.78, 20 }, { 0.3, 0.12, 12 }, { 0.72, 0.09, 16 }, { 0.88, 0.62, 22 }, { 0.94, 0.24, 12 }, { 0.62, 0.93, 13 } }) do
+                sparkle(night, UDim2.fromScale(at[1], at[2]), at[3], 4)
             end
+            comet(night, 170, 5)
 
-            putPart(35, 39, 48, 38, Color3.fromRGB(6, 3, 14), 0.45, zBase, 0, 1)
-
-            putPart(19, 22, 15, 18, Color3.fromRGB(34, 28, 42), 0, zBase + 1, -24, 0.36, Color3.fromRGB(16, 10, 24), 1.4)
-            putPart(51, 22, 15, 18, Color3.fromRGB(34, 28, 42), 0, zBase + 1, 24,  0.36, Color3.fromRGB(16, 10, 24), 1.4)
-            putPart(20, 23, 8,  10, Color3.fromRGB(252, 148, 178), 0, zBase + 2, -24, 0.40)
-            putPart(50, 23, 8,  10, Color3.fromRGB(252, 148, 178), 0, zBase + 2, 24,  0.40)
-
-            putPart(35, 36, 46, 36, Color3.fromRGB(36, 30, 44), 0, zBase + 3, 0, 1, Color3.fromRGB(16, 10, 24), 1.5)
-            putPart(35, 42, 41, 23, Color3.fromRGB(246, 248, 255), 0, zBase + 4, 0, 1)
-            putPart(35, 37, 15, 16, Color3.fromRGB(246, 248, 255), 0, zBase + 4, 0, 1)
-            putPart(42, 25, 16, 6, Color3.fromRGB(82, 70, 96), 0.45, zBase + 4, 14, 1)
-
-            putPart(35, 53, 32, 9, Color3.fromRGB(224, 30, 64), 0, zBase + 5, 0, 1, Color3.fromRGB(110, 12, 32), 1.2)
-            putPart(35, 52, 26, 4, Color3.fromRGB(252, 92, 122), 0.35, zBase + 6, 0, 1)
-
-            for _, bx in ipairs({ 21, 49 }) do
-                local bl = markIgnore(Instance.new("ImageLabel"))
-                bl.AnchorPoint = Vector2.new(0.5, 0.5)
-                bl.Position = UDim2.fromOffset(bx * sc, 41 * sc)
-                bl.Size = UDim2.fromOffset(12 * sc, 8 * sc)
-                bl.BackgroundTransparency = 1
-                bl.Image = UI_TEX_BOKEH
-                bl.ImageColor3 = Color3.fromRGB(255, 112, 154)
-                bl.ImageTransparency = 0.32
-                bl.Active = false
-                bl.ZIndex = zBase + 5
-                bl.Parent = host
+            sky = layer("Nexara_StarSky", 1, MainFrame)
+            Round(sky, 10)
+            New("UIGradient", { Rotation = 55, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, rgb(58, 58, 70)), ColorSequenceKeypoint.new(0.45, rgb(16, 16, 21)), ColorSequenceKeypoint.new(1, rgb(3, 3, 5)) }), Parent = art("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, Parent = sky }) })
+            plain = layer("Plain", 1, sky)
+            for i, part in ipairs({ 0.12, 0.36, 0.62, 0.9 }) do cloud(plain, part, 0.92 - part * 0.84, 0.62, 0.5, 0.8 + i % 2 * 0.05) end
+            for _, item in ipairs(clouds) do
+                if item.home == plain then item.speed, item.inst.Rotation = 0, -32 end
             end
-
-            for _, ex in ipairs({ 25.5, 44.5 }) do
-                putPart(ex, 37.5, 6.5, 8.2, Color3.fromRGB(20, 14, 28), 0, zBase + 6, 0, 1)
-                putPart(ex - 1.2, 35.6, 2.6, 2.6, WHITE, 0, zBase + 7, 0, 1)
-                putPart(ex + 1.3, 39.2, 1.5, 1.5, Color3.fromRGB(255, 210, 228), 0.2, zBase + 7, 0, 1)
+            dots(plain, 110)
+            local emblem = art("ImageLabel", { AnchorPoint = MIDDLE, Position = UDim2.fromScale(0.58, 0.46), Size = UDim2.fromOffset(430, 430), Image = ORB.Image, ImageTransparency = 0.72, ScaleType = Enum.ScaleType.Fit, ZIndex = 3, Parent = plain })
+            twinkle(emblem, "ImageTransparency", 0.74, 0.1, plain, 0.7)
+            for _, at in ipairs({ { 0.47, 0.115, 16 }, { 0.44, 0.82, 22 }, { 0.93, 0.2, 20 }, { 0.8, 0.5, 13 }, { 0.12, 0.62, 15 }, { 0.05, 0.9, 12 } }) do
+                sparkle(plain, UDim2.fromScale(at[1], at[2]), at[3], 4)
             end
+            picture = art("ImageLabel", { Name = "Picture", Size = UDim2.fromScale(1, 1), Image = Theme._presets[Theme._presetOrder[1]].Picture, ImageTransparency = 0.99, ScaleType = Enum.ScaleType.Crop, ZIndex = 3, Parent = sky })
+            Round(picture, 10)
+            comet(sky, 120, 4)
+            comet(sky, 80, 4)
+            buildCrest()
 
-            putPart(35, 41.2, 4.4, 3.0, Color3.fromRGB(255, 124, 162), 0, zBase + 7, 0, 1)
-            putPart(33.2, 43.8, 3.6, 2.2, Color3.fromRGB(54, 40, 62), 0, zBase + 6, 18, 1)
-            putPart(36.8, 43.8, 3.6, 2.2, Color3.fromRGB(54, 40, 62), 0, zBase + 6, -18, 1)
-            putPart(35, 43.0, 2.8, 1.8, Color3.fromRGB(246, 248, 255), 0, zBase + 7, 0, 1)
-
-            for _, px in ipairs({ 17, 53 }) do
-                putPart(px, 55.5, 15, 10.5, Color3.fromRGB(248, 250, 255), 0, zBase + 8, 0, 1, Color3.fromRGB(34, 26, 44), 1.4)
-                putPart(px - 2.4, 57.5, 1.4, 4.2, Color3.fromRGB(98, 92, 118), 0.35, zBase + 9, 0, 1)
-                putPart(px + 2.4, 57.5, 1.4, 4.2, Color3.fromRGB(98, 92, 118), 0.35, zBase + 9, 0, 1)
-            end
-
-            buildSantaHat(host, UDim2.fromOffset(32 * sc, 15 * sc), Vector2.new(0.5, 0.5), 0.62 * sc, -12, zBase + 8, false)
-            return host
+            edge = art("UIGradient", { Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, WHITE), ColorSequenceKeypoint.new(0.3, rgb(70, 70, 80)), ColorSequenceKeypoint.new(0.5, rgb(225, 225, 235)), ColorSequenceKeypoint.new(0.75, rgb(60, 60, 70)), ColorSequenceKeypoint.new(1, WHITE) }), Enabled = false, Parent = MainStroke })
         end
 
-        local function buildMiniGift(parent, pos, anchor, w, h, topCol, botCol, ribCol, rotDeg, zBase)
-            local host = decorHost("XmasGift", parent, pos, anchor, UDim2.fromOffset(w, h), zBase, rotDeg)
-
-            local sh = markIgnore(Instance.new("Frame"))
-            sh.AnchorPoint = Vector2.new(0.5, 0.5)
-            sh.Position = UDim2.new(0.5, 1, 0.5, 2)
-            sh.Size = UDim2.fromOffset(w + 2, h + 1)
-            sh.BackgroundColor3 = Color3.fromRGB(6, 4, 12)
-            sh.BackgroundTransparency = 0.45
-            sh.BorderSizePixel = 0
-            sh.Active = false
-            sh.ZIndex = zBase
-            sh.Parent = host
-            markIgnore(Instance.new("UICorner", sh)).CornerRadius = UDim.new(0, 4)
-
-            local box = markIgnore(Instance.new("Frame"))
-            box.Size = UDim2.fromScale(1, 1)
-            box.BackgroundColor3 = topCol
-            box.BorderSizePixel = 0
-            box.Active = false
-            box.ZIndex = zBase + 1
-            box.Parent = host
-            markIgnore(Instance.new("UICorner", box)).CornerRadius = UDim.new(0, 4)
-            local bg = markIgnore(Instance.new("UIGradient"))
-            bg.Rotation = 90
-            bg.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0.0, topCol),
-                ColorSequenceKeypoint.new(1.0, botCol),
-            })
-            bg.Parent = box
-
-            local lid = markIgnore(Instance.new("Frame"))
-            lid.AnchorPoint = Vector2.new(0.5, 0)
-            lid.Position = UDim2.new(0.5, 0, 0, -1)
-            lid.Size = UDim2.new(1, 3, 0, math.max(5, math.floor(h * 0.28)))
-            lid.BackgroundColor3 = topCol
-            lid.BorderSizePixel = 0
-            lid.Active = false
-            lid.ZIndex = zBase + 3
-            lid.Parent = host
-            markIgnore(Instance.new("UICorner", lid)).CornerRadius = UDim.new(0, 3)
-
-            local vRib = markIgnore(Instance.new("Frame"))
-            vRib.AnchorPoint = Vector2.new(0.5, 0.5)
-            vRib.Position = UDim2.fromScale(0.5, 0.5)
-            vRib.Size = UDim2.new(0, math.max(3, math.floor(w * 0.18)), 1, 1)
-            vRib.BackgroundColor3 = ribCol
-            vRib.BorderSizePixel = 0
-            vRib.Active = false
-            vRib.ZIndex = zBase + 4
-            vRib.Parent = host
-
-            local hRib = markIgnore(Instance.new("Frame"))
-            hRib.AnchorPoint = Vector2.new(0.5, 0.5)
-            hRib.Position = UDim2.fromScale(0.5, 0.54)
-            hRib.Size = UDim2.new(1, 0, 0, math.max(2, math.floor(h * 0.15)))
-            hRib.BackgroundColor3 = ribCol
-            hRib.BorderSizePixel = 0
-            hRib.Active = false
-            hRib.ZIndex = zBase + 2
-            hRib.Parent = host
-
-            for _, side in ipairs({ -1, 1 }) do
-                local loop = markIgnore(Instance.new("Frame"))
-                loop.AnchorPoint = Vector2.new(0.5, 0.5)
-                loop.Position = UDim2.new(0.5, side * math.max(3, w * 0.17), 0, -3)
-                loop.Size = UDim2.fromOffset(math.max(6, math.floor(w * 0.34)), math.max(4, math.floor(h * 0.24)))
-                loop.Rotation = side * -24
-                loop.BackgroundColor3 = ribCol
-                loop.BorderSizePixel = 0
-                loop.Active = false
-                loop.ZIndex = zBase + 4
-                loop.Parent = host
-                markIgnore(Instance.new("UICorner", loop)).CornerRadius = UDim.new(1, 0)
-            end
-            local knot = markIgnore(Instance.new("Frame"))
-            knot.AnchorPoint = Vector2.new(0.5, 0.5)
-            knot.Position = UDim2.new(0.5, 0, 0, -2)
-            knot.Size = UDim2.fromOffset(4, 4)
-            knot.BackgroundColor3 = Color3.fromRGB(255, 250, 252)
-            knot.BorderSizePixel = 0
-            knot.Active = false
-            knot.ZIndex = zBase + 5
-            knot.Parent = host
-            markIgnore(Instance.new("UICorner", knot)).CornerRadius = UDim.new(1, 0)
-            return host
+        local function dress(card)
+            local title = card:FindFirstChild("CardTitle")
+            if not starry or not title or dressed[card] or not page or not card:IsDescendantOf(page) then return end
+            local host = art("Frame", { Name = "CardStars", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 14, 0, -10), Size = UDim2.fromOffset(110, 20), BackgroundTransparency = 1, ZIndex = 6, Parent = title })
+            local way = #card.Name % 3
+            constellation(host, way == 0 and { { 34, 0, 3 }, { 62, 1, 2 }, { 88, 0, 13 } } or way == 1 and { { 48, 0, 2 }, { 74, 0, 10 }, { 98, 0, 3 } } or { { 26, 0, 8 }, { 58, 0, 2 }, { 94, 1, 15 } }, 6)
+            dressed[card] = host
+        end
+        Theme._dressCard = dress
+        Theme._dressPage = function(group)
+            page = group or page
+            for card in pairs(UIWatch.Cards) do dress(card) end
         end
 
-        local function buildMiniPineTree(parent, pos, anchor, zBase)
-            local host = decorHost("XmasMiniPine", parent, pos, anchor, UDim2.fromOffset(58, 76), zBase)
-
-            local trunk = markIgnore(Instance.new("Frame"))
-            trunk.AnchorPoint = Vector2.new(0.5, 1)
-            trunk.Position = UDim2.fromOffset(29, 74)
-            trunk.Size = UDim2.fromOffset(9, 14)
-            trunk.BackgroundColor3 = Color3.fromRGB(76, 42, 32)
-            trunk.BorderSizePixel = 0
-            trunk.Active = false
-            trunk.ZIndex = zBase
-            trunk.Parent = host
-            markIgnore(Instance.new("UICorner", trunk)).CornerRadius = UDim.new(0, 3)
-
-            local tiers = {
-                { y = 55, w = 44, h = 16, sideOff = 13, z = zBase + 1  },
-                { y = 42, w = 36, h = 15, sideOff = 10, z = zBase + 8  },
-                { y = 30, w = 28, h = 14, sideOff = 8,  z = zBase + 15 },
-                { y = 19, w = 18, h = 12, sideOff = 4,  z = zBase + 22 },
-            }
-            for _, t in ipairs(tiers) do
-                for _, part in ipairs({
-                    { x = 29, y = t.y, w = t.w, h = t.h, rot = 0 },
-                    { x = 29 - t.sideOff, y = t.y + 3, w = t.w * 0.56, h = t.h * 0.72, rot = -25 },
-                    { x = 29 + t.sideOff, y = t.y + 3, w = t.w * 0.56, h = t.h * 0.72, rot = 25 },
-                }) do
-                    local b = markIgnore(Instance.new("Frame"))
-                    b.AnchorPoint = Vector2.new(0.5, 0.5)
-                    b.Position = UDim2.fromOffset(part.x, part.y)
-                    b.Size = UDim2.fromOffset(part.w, part.h)
-                    b.Rotation = part.rot
-                    b.BackgroundColor3 = Color3.fromRGB(22, 86, 56)
-                    b.BorderSizePixel = 0
-                    b.Active = false
-                    b.ZIndex = t.z
-                    b.Parent = host
-                    markIgnore(Instance.new("UICorner", b)).CornerRadius = UDim.new(0.5, 0)
-                    local g = markIgnore(Instance.new("UIGradient"))
-                    g.Rotation = 90
-                    g.Color = ColorSequence.new({
-                        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(56, 152, 92)),
-                        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(12, 46, 36)),
-                    })
-                    g.Parent = b
-                end
-                buildSnowdrift(host, UDim2.fromOffset(29, t.y - 3), Vector2.new(0.5, 0.5), t.w + 4, 12, t.z + 1, {
-                    { 6, 6, 9, 4 },
-                    { (t.w + 4) * 0.5, 5, math.max(9, t.w * 0.36), 5 },
-                    { t.w - 2, 6, 9, 4 },
-                }, nil)
-            end
-
-            local ornaments = {
-                { 18, 56, Color3.fromRGB(255, 68, 102) },
-                { 38, 53, Color3.fromRGB(255, 224, 118) },
-                { 28, 58, Color3.fromRGB(142, 224, 255) },
-                { 22, 43, Color3.fromRGB(255, 224, 118) },
-                { 35, 40, Color3.fromRGB(255, 68, 102) },
-                { 26, 30, Color3.fromRGB(142, 224, 255) },
-                { 32, 28, Color3.fromRGB(255, 224, 118) },
-            }
-            for _, o in ipairs(ornaments) do
-                local glow = markIgnore(Instance.new("ImageLabel"))
-                glow.AnchorPoint = Vector2.new(0.5, 0.5)
-                glow.Position = UDim2.fromOffset(o[1], o[2])
-                glow.Size = UDim2.fromOffset(11, 11)
-                glow.BackgroundTransparency = 1
-                glow.Image = UI_TEX_BOKEH
-                glow.ImageColor3 = o[3]
-                glow.ImageTransparency = 0.42
-                glow.Active = false
-                glow.ZIndex = zBase + 29
-                glow.Parent = host
-
-                local dot = markIgnore(Instance.new("Frame"))
-                dot.AnchorPoint = Vector2.new(0.5, 0.5)
-                dot.Position = UDim2.fromOffset(o[1], o[2])
-                dot.Size = UDim2.fromOffset(4, 4)
-                dot.BackgroundColor3 = o[3]
-                dot.BorderSizePixel = 0
-                dot.Active = false
-                dot.ZIndex = zBase + 30
-                dot.Parent = host
-                markIgnore(Instance.new("UICorner", dot)).CornerRadius = UDim.new(1, 0)
-            end
-
-            buildSparkleStar(host, UDim2.fromOffset(29, 8), 16, Color3.fromRGB(255, 228, 172), zBase + 31, 2.1)
-            return host
-        end
-
-        local function buildChristmasFX()
-            if xmasBuilt then return end
-            xmasBuilt = true
-
-            snowBg = markIgnore(Instance.new("Frame"))
-            snowBg.Name = "Nexara_ChristmasSnowBg"
-            snowBg.Size = UDim2.fromScale(1, 1)
-            snowBg.Position = UDim2.fromOffset(0, 0)
-            snowBg.BackgroundTransparency = 1
-            snowBg.BorderSizePixel = 0
-            snowBg.ClipsDescendants = true
-            snowBg.Active = false
-            snowBg.ZIndex = 1
-            snowBg.Visible = false
-            snowBg.Parent = MainFrame
-            markIgnore(Instance.new("UICorner", snowBg)).CornerRadius = UDim.new(0, 10)
-
-            local frostSky = markIgnore(Instance.new("Frame"))
-            frostSky.Name = "WinterSkyGlow"
-            frostSky.Size = UDim2.new(1, 0, 0.56, 0)
-            frostSky.Position = UDim2.fromOffset(0, 0)
-            frostSky.BackgroundColor3 = Color3.fromRGB(165, 38, 72)
-            frostSky.BackgroundTransparency = 0
-            frostSky.BorderSizePixel = 0
-            frostSky.Active = false
-            frostSky.ZIndex = 1
-            frostSky.Parent = snowBg
-            local skyGrad = markIgnore(Instance.new("UIGradient"))
-            skyGrad.Rotation = 90
-            skyGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0.0, Color3.fromRGB(220, 48, 86)),
-                ColorSequenceKeypoint.new(0.45, Color3.fromRGB(72, 22, 42)),
-                ColorSequenceKeypoint.new(1.0, Color3.fromRGB(14, 11, 16)),
-            })
-            skyGrad.Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0.0, 0.84),
-                NumberSequenceKeypoint.new(0.55, 0.93),
-                NumberSequenceKeypoint.new(1.0, 1.0),
-            })
-            skyGrad.Parent = frostSky
-
-            spawnBokehFlakes(snowBg, flakes, ((not Theme._mainIsCanvas) or (Config.PlatformMode == "Mobile")) and 14 or 26, 1.0, 0.6180339887, 0.3819660113, false)
-            ensureBackdropSnowBuilt()
-
-            outerCrest = markIgnore(Instance.new("Frame"))
-            outerCrest.Name = "Nexara_ChristmasOuterCrest"
-            outerCrest.AnchorPoint = Vector2.new(0.5, 0.5)
-            outerCrest.Position = MainFrame.Position
-            outerCrest.Size = UDim2.fromOffset(1048, 664)
-            outerCrest.BackgroundTransparency = 1
-            outerCrest.BorderSizePixel = 0
-            outerCrest.Active = false
-            outerCrest.ClipsDescendants = false
-            outerCrest.ZIndex = (MainFrame.ZIndex or 1) + 12
-            outerCrest.Visible = false
-            outerCrest.Parent = ScreenGui
-
-            crestScale = markIgnore(Instance.new("UIScale"))
-            crestScale.Scale = (MainScale and MainScale.Scale) or 1
-            crestScale.Parent = outerCrest
-
-            crestInner = markIgnore(Instance.new("Frame"))
-            crestInner.Name = "CrestInner"
-            crestInner.AnchorPoint = Vector2.new(0.5, 0.5)
-            crestInner.Position = UDim2.fromScale(0.5, 0.5)
-            crestInner.Size = UDim2.fromOffset(900, 560)
-            crestInner.BackgroundTransparency = 1
-            crestInner.BorderSizePixel = 0
-            crestInner.Active = false
-            crestInner.ClipsDescendants = false
-            crestInner.Parent = outerCrest
-
-            buildSantaHat(crestInner, UDim2.new(0, 12, 0, -14), Vector2.new(0.5, 0.5), 0.98, -18, 14, false)
-
-            buildSnowdrift(crestInner, UDim2.new(0, 14, 0, -9), Vector2.new(0, 0), 238, 34, 3, {
-                { 8,   9,  16, 11 },
-                { 28,  10, 18, 12 },
-                { 54,  8,  18, 12 },
-                { 84,  10, 16, 9  },
-                { 118, 7,  21, 14 },
-                { 152, 9,  17, 11 },
-                { 182, 10, 14, 8  },
-                { 208, 11, 10, 5  },
-                { 228, 12, 6,  3  },
-            }, {
-                { 120, 11, 4.5, 14 },
-            })
-
-            buildSnowdrift(crestInner, UDim2.new(1, -2, 0, -9), Vector2.new(1, 0), 292, 38, 3, {
-                { 8,   12, 6,  3  },
-                { 30,  11, 10, 5  },
-                { 58,  9,  14, 8  },
-                { 92,  7,  20, 13 },
-                { 126, 8,  18, 12 },
-                { 158, 10, 15, 9  },
-                { 194, 7,  22, 15 },
-                { 230, 8,  20, 14 },
-                { 260, 10, 16, 12 },
-                { 278, 13, 12, 10 },
-                { 285, 21, 8,  13 },
-            }, {
-                { 96,  12, 4.5, 13 },
-                { 204, 13, 5.2, 16 },
-                { 264, 15, 4.5, 14 },
-            })
-
-            buildHollySprig(crestInner, UDim2.new(1, -2, 0, -2), Vector2.new(0.5, 0.5), 1.0, 12)
-
-            buildSnowdrift(crestInner, UDim2.new(0, -14, 1, 9), Vector2.new(0, 1), 166, 24, 34, {
-                { 10,  14, 14, 9  },
-                { 34,  11, 20, 13 },
-                { 66,  10, 22, 14 },
-                { 100, 12, 18, 10 },
-                { 130, 13, 14, 7  },
-                { 154, 14, 8,  4  },
-            }, nil)
-            buildChibiXmasCat(crestInner, UDim2.new(0, 14, 1, 1), Vector2.new(0.5, 1), 0.94, 40)
-            buildMiniGift(crestInner, UDim2.new(0, 58, 1, 5), Vector2.new(0.5, 1), 21, 19,
-                Color3.fromRGB(232, 36, 68), Color3.fromRGB(154, 14, 40), Color3.fromRGB(255, 234, 182), 6, 58)
-            buildMiniGift(crestInner, UDim2.new(0, 78, 1, 6), Vector2.new(0.5, 1), 15, 13,
-                Color3.fromRGB(248, 246, 254), Color3.fromRGB(198, 204, 226), Color3.fromRGB(238, 42, 74), -8, 60)
-
-            buildMiniPineTree(crestInner, UDim2.new(1, 26, 1, 5), Vector2.new(0.5, 1), 2)
-            buildSnowdrift(crestInner, UDim2.new(1, 16, 1, 9), Vector2.new(1, 1), 162, 24, 34, {
-                { 10,  14, 8,  4  },
-                { 34,  13, 14, 7  },
-                { 64,  11, 18, 10 },
-                { 98,  10, 22, 14 },
-                { 130, 11, 20, 13 },
-                { 150, 13, 14, 9  },
-            }, nil)
-            buildMiniGift(crestInner, UDim2.new(1, 6, 1, 6), Vector2.new(0.5, 1), 22, 20,
-                Color3.fromRGB(228, 34, 68), Color3.fromRGB(146, 14, 38), Color3.fromRGB(255, 246, 250), 5, 44)
-            buildMiniGift(crestInner, UDim2.new(1, -16, 1, 7), Vector2.new(0.5, 1), 16, 14,
-                Color3.fromRGB(246, 244, 252), Color3.fromRGB(196, 202, 224), Color3.fromRGB(234, 38, 72), -7, 50)
-
-            buildSparkleStar(crestInner, UDim2.new(1, 16, 0, -16), 21, Color3.fromRGB(255, 204, 222), 68, 0.2)
-            buildSparkleStar(crestInner, UDim2.new(0, 58, 0, -24), 12, Color3.fromRGB(255, 236, 244), 68, 1.3)
-            buildSparkleStar(crestInner, UDim2.new(0.54, 0, 0, -16), 11, Color3.fromRGB(240, 246, 255), 68, 2.4)
-            buildSparkleStar(crestInner, UDim2.new(1, 24, 0.24, 0), 15, Color3.fromRGB(255, 232, 242), 68, 3.1)
-            buildSparkleStar(crestInner, UDim2.new(0, -22, 0.30, 0), 13, Color3.fromRGB(240, 246, 255), 68, 4.0)
-            buildSparkleStar(crestInner, UDim2.new(0, -28, 0.64, 0), 16, Color3.fromRGB(255, 212, 226), 68, 5.2)
-            buildSparkleStar(crestInner, UDim2.new(1, 20, 0.58, 0), 12, Color3.fromRGB(240, 246, 255), 68, 0.9)
-
-            local cardDecorByHdr, activeCardDecors, currentXmasPage = {}, {}, nil
-            local function pickCardPattern(card)
-                local col, colOffset, idx = card.Parent, 0, 0
-                if col then
-                    if col.Name == "ColRight" then
-                        colOffset = 2
-                    elseif col.Name == "ColFull" then
-                        colOffset = 1
-                    end
-                    for _, sib in ipairs(col:GetChildren()) do
-                        if sib:IsA("Frame") and sib.Name:sub(1, 5) == "Card_" then
-                            idx = idx + 1
-                            if sib == card then break end
-                        end
-                    end
-                end
-                local salt, page = 0, col and col.Parent and col.Parent.Parent and col.Parent.Parent.Parent
-                local pName = (page and page.Name) or card.Name
-                for k = 1, #pName do
-                    salt = salt + string.byte(pName, k)
-                end
-                return ((idx + colOffset + (salt % 6)) % 6) + 1
-            end
-
-            local function getOrBuildCardDecor(hdr)
-                local cached = cardDecorByHdr[hdr]
-                if cached then return cached end
-                local pat = pickCardPattern(hdr.Parent)
-
-                local holder = markIgnore(Instance.new("Frame"))
-                holder.Name = "Nexara_XmasCardDecor"
-                holder.AnchorPoint = Vector2.new(1, 0)
-                holder.Position = UDim2.new(1, 15, 0, -15)
-                holder.Size = UDim2.fromOffset(116, 30)
-                holder.BackgroundTransparency = 1
-                holder.BorderSizePixel = 0
-                holder.Active = false
-                holder.ClipsDescendants = false
-                holder.ZIndex = 6
-
-                if pat == 1 then
-                    buildSnowdrift(holder, UDim2.fromOffset(116, 0), Vector2.new(1, 0), 86, 28, 6, {
-                        { 10, 5, 14, 4 },
-                        { 24, 5, 20, 6 },
-                        { 42, 4, 24, 8 },
-                        { 62, 4, 24, 9 },
-                        { 76, 5, 16, 8 },
-                        { 82, 10, 8, 10 },
-                    }, {
-                        { 68, 8, 4, 11 },
-                    })
-                elseif pat == 2 then
-                    buildSnowdrift(holder, UDim2.fromOffset(98, 0), Vector2.new(1, 0), 56, 16, 6, {
-                        { 8,  5, 14, 4 },
-                        { 24, 5, 20, 6 },
-                        { 42, 5, 22, 7 },
-                    }, nil)
-                    buildSantaHat(holder, UDim2.fromOffset(105, 1), Vector2.new(0.5, 0.5), 0.48, 16, 12, true)
-                elseif pat == 3 then
-                    buildSnowdrift(holder, UDim2.fromOffset(115, 0), Vector2.new(1, 0), 76, 26, 6, {
-                        { 10, 5, 14, 4 },
-                        { 26, 5, 22, 7 },
-                        { 46, 4, 24, 9 },
-                        { 64, 5, 20, 8 },
-                        { 72, 10, 9, 9 },
-                    }, {
-                        { 34, 8, 3.5, 8 },
-                    })
-                    buildHollySprig(holder, UDim2.fromOffset(108, 4), Vector2.new(0.5, 0.5), 0.58, 12)
-                elseif pat == 4 then
-                    local ribbon = markIgnore(Instance.new("Frame"))
-                    ribbon.AnchorPoint = Vector2.new(1, 0)
-                    ribbon.Position = UDim2.fromOffset(115, 4)
-                    ribbon.Size = UDim2.fromOffset(74, 3)
-                    ribbon.BackgroundColor3 = WHITE
-                    ribbon.BorderSizePixel = 0
-                    ribbon.Active = false
-                    ribbon.ZIndex = 6
-                    ribbon.Parent = holder
-                    markIgnore(Instance.new("UICorner", ribbon)).CornerRadius = UDim.new(1, 0)
-                    local rg = markIgnore(Instance.new("UIGradient"))
-                    rg.Color = ColorSequence.new({
-                        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(238, 38, 82)),
-                        ColorSequenceKeypoint.new(0.65, Color3.fromRGB(252, 76, 118)),
-                        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 226, 236)),
-                    })
-                    rg.Transparency = NumberSequence.new({
-                        NumberSequenceKeypoint.new(0.0, 1.0),
-                        NumberSequenceKeypoint.new(0.45, 0.15),
-                        NumberSequenceKeypoint.new(1.0, 0.0),
-                    })
-                    rg.Parent = ribbon
-
-                    local rDrop = markIgnore(Instance.new("Frame"))
-                    rDrop.AnchorPoint = Vector2.new(1, 0)
-                    rDrop.Position = UDim2.fromOffset(115, 5)
-                    rDrop.Size = UDim2.fromOffset(3, 22)
-                    rDrop.BackgroundColor3 = Color3.fromRGB(246, 52, 92)
-                    rDrop.BorderSizePixel = 0
-                    rDrop.Active = false
-                    rDrop.ZIndex = 6
-                    rDrop.Parent = holder
-                    markIgnore(Instance.new("UICorner", rDrop)).CornerRadius = UDim.new(1, 0)
-                    local dg = markIgnore(Instance.new("UIGradient"))
-                    dg.Rotation = 90
-                    dg.Transparency = NumberSequence.new({
-                        NumberSequenceKeypoint.new(0.0, 0.05),
-                        NumberSequenceKeypoint.new(1.0, 1.0),
-                    })
-                    dg.Parent = rDrop
-
-                    buildSnowdrift(holder, UDim2.fromOffset(110, 0), Vector2.new(1, 0), 54, 16, 7, {
-                        { 8,  5, 12, 4 },
-                        { 24, 4, 20, 6 },
-                        { 42, 4, 18, 6 },
-                    }, nil)
-                    buildSparkleStar(holder, UDim2.fromOffset(104, 16), 12, Color3.fromRGB(255, 210, 226), 14, nil)
-                elseif pat == 5 then
-                    buildSnowdrift(holder, UDim2.fromOffset(92, 0), Vector2.new(1, 0), 64, 22, 6, {
-                        { 8,  5, 12, 4 },
-                        { 22, 4, 20, 8 },
-                        { 38, 5, 18, 6 },
-                        { 52, 4, 18, 7 },
-                        { 60, 5, 10, 4 },
-                    }, {
-                        { 26, 8, 3.5, 8 },
-                    })
-                    buildSparkleStar(holder, UDim2.fromOffset(106, 9), 11, Color3.fromRGB(240, 246, 255), 10, nil)
-                    buildSparkleStar(holder, UDim2.fromOffset(97, 18), 7, Color3.fromRGB(255, 220, 232), 10, nil)
-                else
-                    buildSnowdrift(holder, UDim2.fromOffset(116, 0), Vector2.new(1, 0), 102, 28, 6, {
-                        { 10, 5, 14, 3.5 },
-                        { 26, 5, 20, 5.5 },
-                        { 46, 4, 24, 7   },
-                        { 66, 5, 22, 6.5 },
-                        { 84, 4, 22, 8   },
-                        { 96, 7, 12, 9   },
-                        { 99, 13, 7, 10  },
-                    }, {
-                        { 50, 7, 3.5, 9  },
-                        { 88, 8, 4,   12 },
-                    })
-                    buildSparkleStar(holder, UDim2.fromOffset(32, 15), 8, Color3.fromRGB(240, 248, 255), 10, nil)
-                end
-
-                cardDecorByHdr[hdr] = holder
-                return holder
-            end
-
-            local function detachActiveCards()
-                for i = #activeCardDecors, 1, -1 do
-                    local cap = activeCardDecors[i]
-                    if cap then pcall(function() cap.Parent = nil end) end
-                    activeCardDecors[i] = nil
-                end
-            end
-
-            local function findVisiblePageGroup()
-                if currentXmasPage and currentXmasPage.Parent and currentXmasPage.Visible then
-                    return currentXmasPage
-                end
-                local cc = InnerContainer and InnerContainer:FindFirstChild("ContentContainer", true)
-                if cc then
-                    for _, pg in ipairs(cc:GetChildren()) do
-                        if pg:IsA("Frame") and pg.Name ~= "VideoFadeOverlay" and pg.Visible then
-                            return pg
-                        end
-                    end
-                end
-                return nil
-            end
-
-            local function syncCardDecorations(show, targetPage)
-                if targetPage then currentXmasPage = targetPage end
-                detachActiveCards()
-                if not show then return end
-                local pg = targetPage or findVisiblePageGroup()
-                if not pg then return end
-                currentXmasPage = pg
-                for card in pairs(UIWatch.Cards) do
-                    if card:IsDescendantOf(pg) then
-                        for _, ch in ipairs(card:GetChildren()) do
-                            if ch:IsA("TextLabel") and ch.LayoutOrder == -2 then
-                                local holder = getOrBuildCardDecor(ch)
-                                holder.Visible = true
-                                holder.Parent = ch
-                                activeCardDecors[#activeCardDecors + 1] = holder
-                                break
-                            end
-                        end
-                    end
-                end
-            end
-            Theme._syncXmasCards = syncCardDecorations
-            Theme._syncXmasActivePage = function(pg)
-                currentXmasPage = pg
-                if xmasActive then
-                    syncCardDecorations(true, pg)
-                end
-            end
-            Theme._decorateXmasCard = function(hdr)
-                if not xmasActive or not hdr or not hdr.Parent then return end
-                local pg = currentXmasPage or findVisiblePageGroup()
-                if pg and hdr:IsDescendantOf(pg) then
-                    local holder = getOrBuildCardDecor(hdr)
-                    holder.Visible = true
-                    holder.Parent = hdr
-                    activeCardDecors[#activeCardDecors + 1] = holder
-                end
-            end
-            ConnectUI(ScreenGui.Destroying, function()
-                for _, h in pairs(cardDecorByHdr) do
-                    pcall(function() h:Destroy() end)
-                end
-                table.clear(cardDecorByHdr)
-                table.clear(activeCardDecors)
+        ConnectUI(MainFrame:GetPropertyChangedSignal("Visible"), syncBackdrop)
+        if Theme._mainIsCanvas then
+            ConnectUI(MainFrame:GetPropertyChangedSignal("GroupTransparency"), function()
+                syncBackdrop()
+                syncCrest()
             end)
-
-            local xmasBorderGrad = markIgnore(Instance.new("UIGradient"))
-            xmasBorderGrad.Name = "Nexara_XmasBorderGrad"
-            xmasBorderGrad.Rotation = 25
-            xmasBorderGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0.00, Color3.fromRGB(238, 48, 86)),
-                ColorSequenceKeypoint.new(0.28, Color3.fromRGB(110, 48, 72)),
-                ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 224, 234)),
-                ColorSequenceKeypoint.new(0.80, Color3.fromRGB(232, 38, 72)),
-                ColorSequenceKeypoint.new(1.00, Color3.fromRGB(120, 44, 68)),
-            })
-            xmasBorderGrad.Enabled = false
-            xmasBorderGrad.Parent = MainStroke
-            Theme._xmasBorderGrad = xmasBorderGrad
-
-            ConnectUI(MainFrame:GetPropertyChangedSignal("Position"), syncCrestTransform)
-            ConnectUI(MainFrame:GetPropertyChangedSignal("Size"), syncCrestTransform)
-            ConnectUI(MainFrame:GetPropertyChangedSignal("Visible"), syncCrestTransform)
-            if MainScale then
-                ConnectUI(MainScale:GetPropertyChangedSignal("Scale"), syncCrestTransform)
-            end
-            if Theme._mainIsCanvas then
-                ConnectUI(MainFrame:GetPropertyChangedSignal("GroupTransparency"), syncCrestTransform)
-            end
         end
 
-        local lastSnowClk, lastStarClk = os.clock(), os.clock()
-        xmasTickConn = ConnectUI(RunService.RenderStepped, function()
-                if not MainFrame or not MainFrame.Visible or UIState.Animating then return end
-
-                if Theme._isMobilePlatform and Theme._isMobilePlatform() then
-                    if backdropSnowLayer.Visible or backdropRainLayer.Visible or backdropMistLayer.Visible then
-                        backdropSnowLayer.Visible = false
-                        backdropRainLayer.Visible = false
-                        backdropMistLayer.Visible = false
-                    end
-                    return
-                end
-                local wNow = Config.WorldCustom_Weather or "None"
-                local needRain, needSnow = (wNow == "Rain"), xmasActive or (wNow == "Snow")
-                local needMist = Theme._mainIsCanvas and (xmasActive or (wNow ~= "None"))
-                if not (needRain or needSnow or needMist) then
-                    if backdropSnowLayer.Visible or backdropRainLayer.Visible or backdropMistLayer.Visible then
-                        syncBackdropVisual()
-                    end
-                    return
-                end
-                local now = os.clock()
-                local dt = now - lastSnowClk
-                if dt < 0.05 then return end
-                lastSnowClk = now
-                if dt > 0.1 then dt = 0.05 end
-
-                local curKey = tostring(xmasActive) .. "|" .. tostring(wNow) .. "|" .. tostring(Config.SelectedWorldPreset or "")
-                if curKey ~= lastBgWeatherKey or backdropRainLayer.Visible ~= needRain or backdropSnowLayer.Visible ~= needSnow or backdropMistLayer.Visible ~= needMist then
-                    syncBackdropVisual()
-                end
-
-                local menuAlpha = (Theme._mainIsCanvas and (1 - math.clamp(MainFrame.GroupTransparency, 0, 1))) or 1
-                local function stepFlakeList(list, fadeMult)
-                    for i = 1, #list do
-                        local fl = list[i]
-                        local y = fl.y + fl.spd * dt
-                        if y > 1.06 then
-                            y = -0.06
-                            fl.bx = (fl.bx + 0.3719) % 1
-                        end
-                        fl.y = y
-                        local x, ui = fl.bx + math.sin(now * fl.freq + fl.phase) * fl.amp, fl.ui
-                        ui.Position = UDim2.fromScale(x, y)
-                        local edgeFade = fadeMult
-                        if y < 0.08 then
-                            edgeFade = edgeFade * math.clamp((y + 0.06) / 0.14, 0, 1)
-                        elseif y > 0.88 then
-                            edgeFade = edgeFade * math.clamp((1.06 - y) / 0.18, 0, 1)
-                        end
-                        local tr = 1 - (1 - fl.baseTr) * edgeFade
-                        if math.abs(ui.ImageTransparency - tr) > 0.015 then
-                            ui.ImageTransparency = tr
-                        end
-                    end
-                end
-                if xmasActive then
-                    stepFlakeList(flakes, 1)
-                end
-                if needSnow then
-                    stepFlakeList(bgFlakes, menuAlpha)
-                end
-
-                if needRain and #bgRainDrops > 0 then
-                    for i = 1, #bgRainDrops do
-                        local rd = bgRainDrops[i]
-                        local y, x = rd.y + rd.spd * dt, rd.x - rd.spd * 0.15 * dt
-                        if y > 1.12 or x < -0.08 then
-                            y = -0.10 - (i % 5) * 0.03
-                            x = ((rd.x + 0.3719) % 1.14)
-                        end
-                        rd.x, rd.y = x, y
-                        local ui = rd.ui
-                        ui.Position = UDim2.fromScale(x, y)
-                        local edgeFade = menuAlpha
-                        if y < 0.06 then
-                            edgeFade = edgeFade * math.clamp((y + 0.10) / 0.16, 0, 1)
-                        elseif y > 0.90 then
-                            edgeFade = edgeFade * math.clamp((1.12 - y) / 0.22, 0, 1)
-                        end
-                        local tr = 1 - (1 - rd.baseTr) * edgeFade
-                        if math.abs(ui.ImageTransparency - tr) > 0.018 then
-                            ui.ImageTransparency = tr
-                        end
-                    end
-                end
-
-                if needMist then
-                    for i = 1, #bgMistClouds do
-                        local mc = bgMistClouds[i]
-                        mc.x = mc.x + mc.spd * dt
-                        if mc.x > 1.28 then mc.x = -0.28 end
-                        mc.ui.Position = UDim2.fromScale(mc.x, mc.by + math.sin(now * 0.35 + mc.phase) * mc.ampY)
-                        local tr = 1 - (1 - mc.baseTr) * menuAlpha
-                        if math.abs(mc.ui.ImageTransparency - tr) > 0.015 then
-                            mc.ui.ImageTransparency = tr
-                        end
-                    end
-                end
-
-                if xmasActive and now - lastStarClk >= 0.066 then
-                    lastStarClk = now
-                    for i = 1, #twinkleStars do
-                        local st = twinkleStars[i]
-                        local wave = 0.5 + 0.5 * math.sin(now * st.speed + st.phase)
-                        st.sc.Scale = 0.86 + 0.24 * wave
-                        st.halo.ImageTransparency = 0.72 - 0.30 * wave
-                    end
-                end
-            end)
-
-        Theme._xmasArt = {
-            snowdrift = buildSnowdrift,
-            santaHat = buildSantaHat,
-            holly = buildHollySprig,
-            cat = buildChibiXmasCat,
-            gift = buildMiniGift,
-            pine = buildMiniPineTree,
-            star = buildSparkleStar,
-        }
-
-        function Theme._syncChristmasTheme()
-            local want = (Config.UI_ThemePreset == "Christmas")
-            xmasActive = want
-            if want then
-                buildChristmasFX()
-                if snowBg then snowBg.Visible = true end
-                syncCrestTransform()
-                if Theme._syncXmasCards then pcall(Theme._syncXmasCards, true) end
-                if not Config.UI_NeonGlow and MainStroke then
-                    MainStroke.Color = WHITE
-                    MainStroke.Thickness = 1.6
-                    if Theme._xmasBorderGrad then Theme._xmasBorderGrad.Enabled = true end
-                elseif Theme._xmasBorderGrad then
-                    Theme._xmasBorderGrad.Enabled = false
-                end
-            else
-                if snowBg then snowBg.Visible = false end
-                if outerCrest then outerCrest.Visible = false end
-                if Theme._syncXmasCards then pcall(Theme._syncXmasCards, false) end
-                if Theme._xmasBorderGrad then Theme._xmasBorderGrad.Enabled = false end
-                if not Config.UI_NeonGlow and MainStroke then
-                    MainStroke.Color = Theme.CardStroke
-                    MainStroke.Thickness = 1
+        ConnectUI(RunService.RenderStepped, function()
+            local now = os.clock()
+            local dt = now - clock
+            if not MainFrame.Visible or UIState.Animating or dt < (small and 0.1 or 0.05) then return end
+            clock, dt = now, math.min(dt, 0.1)
+            syncBackdrop()
+            local alpha = shown()
+            for kind, list in pairs(falling) do
+                local rule = FALL[kind]
+                for _, item in ipairs(list.home.Visible and list or {}) do
+                    item.y, item.x = item.y + item.speed * dt, item.x + rule.drift * item.speed * dt
+                    if item.y > 1.1 then item.y, item.x = -0.1, rand:NextNumber(0, 1.15) end
+                    item.inst.Position = UDim2.fromScale(item.x + math.sin(now + item.phase) * rule.sway, item.y)
+                    item.inst.ImageTransparency = 1 - (1 - item.clear) * alpha * math.clamp((item.y + 0.1) / 0.16, 0, 1) * math.clamp((1.1 - item.y) / 0.2, 0, 1)
                 end
             end
-            syncBackdropVisual()
+            for _, item in ipairs(clouds) do
+                if item.home.Visible and item.speed > 0 then
+                    item.x = item.x > 1.28 and -0.28 or item.x + item.speed * dt
+                    item.inst.Position = UDim2.fromScale(item.x, item.y + math.sin(now * 0.35 + item.phase) * 0.025)
+                    item.inst.ImageTransparency = 1 - (1 - item.clear) * alpha
+                end
+            end
+            if not starry then return end
+            if plain.Visible and picture.IsLoaded and picture.Image ~= "" then
+                plain.Visible = false
+                Tween(picture, 0.6, { ImageTransparency = 0.35 })
+            end
+            for _, light in ipairs(lights) do
+                if light.home.Visible then light.inst[light.name] = light.base + light.depth * math.sin(now * light.speed + light.phase) end
+            end
+            for _, star in ipairs(comets) do
+                if star.home.Visible and now >= star.at then launch(star, now) end
+            end
+            edge.Rotation = now * 24 % 360
+        end)
+
+        function Theme._syncSky(own)
+            starry = Theme._hasSky()
+            if starry and not sky then buildSky() end
+            if sky then
+                sky.Visible, edge.Enabled = starry and not own, starry and not Config.UI_NeonGlow
+                for _, host in pairs(dressed) do host.Visible = starry end
+            end
+            if not Config.UI_NeonGlow then MainStroke.Color, MainStroke.Thickness = starry and WHITE or Theme.CardStroke, starry and 1.4 or 1 end
+            Theme._dressPage()
+            syncCrest()
+            syncBackdrop()
         end
     end)()
 
@@ -4282,6 +3098,7 @@ local function CreateNexaraCustomUI(ctx)
     })
     local cicCor = Instance.new("UICorner"); cicCor.CornerRadius = UDim.new(0, 5); cicCor.Parent = CfgImportConfirm
     Theme.RegisterAccent(CfgImportConfirm, "BackgroundColor3")
+    Theme.RegisterInk(CfgImportConfirm, "TextColor3")
 
     local CfgCreateDrawer = New("Frame", {
         Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = Theme.Input, BorderSizePixel = 0, Visible = false, LayoutOrder = 4, ZIndex = 131,
@@ -4302,6 +3119,7 @@ local function CreateNexaraCustomUI(ctx)
     })
     local cccCor = Instance.new("UICorner"); cccCor.CornerRadius = UDim.new(0, 5); cccCor.Parent = CfgCreateConfirm
     Theme.RegisterAccent(CfgCreateConfirm, "BackgroundColor3")
+    Theme.RegisterInk(CfgCreateConfirm, "TextColor3")
 
     local renameTargetName, CfgRenameDrawer = nil, Instance.new("Frame")
     CfgRenameDrawer.Name = "CfgRenameDrawer"
@@ -4330,6 +3148,7 @@ local function CreateNexaraCustomUI(ctx)
     })
     Round(CfgRenameConfirm, 5)
     Theme.RegisterAccent(CfgRenameConfirm, "BackgroundColor3")
+    Theme.RegisterInk(CfgRenameConfirm, "TextColor3")
 
     local CfgSearchWrap = New("Frame", {
         Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = Theme.Input, BorderSizePixel = 0, LayoutOrder = 5, ZIndex = 131, Parent = CfgFlyCard,
@@ -4349,6 +3168,7 @@ local function CreateNexaraCustomUI(ctx)
         Size = UDim2.new(1, 0, 0, 140), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
         CanvasSize = UDim2.new(0, 0, 0, 0), LayoutOrder = 6, ZIndex = 131, Parent = CfgFlyCard,
     })
+    Theme.RegisterAccent(CfgScroll, "ScrollBarImageColor3")
     Pad(CfgScroll, 2, 4, 2, 2)
     local CfgListLayout = New("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4), Parent = CfgScroll })
 
@@ -4375,6 +3195,7 @@ local function CreateNexaraCustomUI(ctx)
         Size = UDim2.fromOffset(9, 9), Position = UDim2.new(0.5, -4.5, 0.5, -4.5), BackgroundTransparency = 1, Image = "rbxassetid://10709790644",
         ImageColor3 = WHITE, ZIndex = 134, Parent = CfgAutoSaveBox,
     })
+    Theme.RegisterInk(CfgAutoSaveTick, "ImageColor3")
     local CfgAutoSaveLbl = New("TextLabel", {
         Size = UDim2.new(1, -24, 1, 0), Position = UDim2.new(0, 24, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium,
         TextSize = 10.5, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left, Text = "Auto Save", ZIndex = 133,
@@ -5413,7 +4234,7 @@ local function CreateNexaraCustomUI(ctx)
         Parent = InnerContainer,
     })
 
-    local ContentContainer = New("Frame", {
+    local ContentContainer = New(Theme._mainIsCanvas and "CanvasGroup" or "Frame", {
         Name = "ContentContainer", Size = UDim2.new(1, -235, 1, -82), Position = UDim2.new(0, 220, 0, 78), BackgroundTransparency = 1,
         ClipsDescendants = true, Parent = InnerContainer,
     })
@@ -5425,14 +4246,6 @@ local function CreateNexaraCustomUI(ctx)
     UIState.LayoutTargets.Breadcrumb = BreadcrumbLabel
     UIState.LayoutTargets.Content = ContentContainer
     UpdateResponsiveScale()
-
-    local VideoFadeOverlay = New("Frame", {
-        Name = "VideoFadeOverlay", Size = UDim2.new(1, 0, 1, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundColor3 = Theme.Background,
-        BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 999, Active = false,
-    })
-    pcall(function() VideoFadeOverlay.Interactable = false end)
-    VideoFadeOverlay.Visible = false
-    VideoFadeOverlay.Parent = ContentContainer
 
     local OpenColorFlyout, CloseAllColorFlyouts, OpenBigPickerDirectly, OpenSliderFlyout, CloseAllSliderFlyouts
     local OpenKeybindFlyout, CloseAllKeybindFlyouts, OpenDropdownFlyout, CloseAllDropdownFlyouts
@@ -5826,6 +4639,7 @@ local function CreateNexaraCustomUI(ctx)
             ScrollBarImageColor3 = Theme.Accent, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollingEnabled = false, ZIndex = 981,
             Parent = DropdownOptionList,
         })
+        Theme.RegisterAccent(DropdownListHolder, "ScrollBarImageColor3")
         DD.Holder = DropdownListHolder
 
         Pad(DropdownListHolder, 6, 6, 5, 5)
@@ -5841,8 +4655,7 @@ local function CreateNexaraCustomUI(ctx)
     local sfMin, sfMax, sfUnit = 0, 100, ""
     local sfCur, sfDragging = 50, false
 
-    local activeKeybindRow, activeKeybindChevron, activeKeybindCallback, activeCurrentKey = nil, nil, nil, nil
-    local isKeybindListening, keybindInputConn, keybindMenuConn = false, nil, nil
+    local activeKeybindRow, activeKeybindChevron, activeKeybindCallback = nil, nil, nil
 
     local activeDropdownRow, activeDropdownChevron, activeDropdownCallback, activeDropdownOptions = nil, nil, nil, {}
     local activeDropdownCurrent = nil
@@ -5866,12 +4679,6 @@ local function CreateNexaraCustomUI(ctx)
     end
     Theme._cancelFlyTw = function(key)
         if Theme._flyTw[key] then pcall(function() Theme._flyTw[key]:Cancel() end); Theme._flyTw[key] = nil end
-    end
-
-    local function FormatKeyName(key)
-        if not key then return "None" end
-        if typeof(key) == "EnumItem" then return key.Name end
-        return tostring(key)
     end
 
     local function SetRowRainbow(rowKey, enable, initCol, cb, visSync, sunSync)
@@ -6069,13 +4876,7 @@ local function CreateNexaraCustomUI(ctx)
     CloseAllKeybindFlyouts = function(instant)
         Theme._flyTok.keybind = Theme._flyTok.keybind + 1
         local tok = Theme._flyTok.keybind
-        if keybindInputConn then keybindInputConn:Disconnect(); keybindInputConn = nil end
-        if keybindMenuConn then keybindMenuConn:Disconnect(); keybindMenuConn = nil end
-        if isKeybindListening then
-            isKeybindListening = false
-            UIState.Capturing = false
-            _env.Nexara_IsCapturingKeybind = false
-        end
+        if ConfigSys.StopListening then ConfigSys.StopListening() end
         Fly.Hide("keybind", KeybindFlyout, UDim2.fromOffset(0, 32), instant, function() return tok == Theme._flyTok.keybind and activeKeybindRow == nil end)
         Fly.DimOut(instant, KeybindFlyout)
         Fly.Chevron(activeKeybindChevron, false, instant)
@@ -6619,7 +5420,6 @@ local function CreateNexaraCustomUI(ctx)
         activeKeybindRow = anchorRow
         activeKeybindChevron = chevronLbl
         activeKeybindCallback = callback
-        activeCurrentKey = currentKey
         Theme._activeKeybindMobEntry = mobEntry
 
         if Theme._isMobilePlatform() and mobEntry ~= nil then
@@ -6634,7 +5434,7 @@ local function CreateNexaraCustomUI(ctx)
             if Theme._openUIPill and Theme._openUIPill.Button then
                 Theme._openUIPill.Button.Visible = false
             end
-            KeybindBtn.Text = "[" .. FormatKeyName(currentKey) .. "]"
+            KeybindBtn.Text = "[" .. ConfigSys.FormatKey(currentKey) .. "]"
             KeybindBtn.TextColor3 = Theme.Text
         end
         KBStroke.Color = Theme.CardStroke
@@ -6650,66 +5450,8 @@ local function CreateNexaraCustomUI(ctx)
 
     KeybindBtn.MouseButton1Click:Connect(function()
         if Theme._isMobilePlatform() and Theme._activeKeybindMobEntry then return end
-        if isKeybindListening then return end
-        isKeybindListening = true
-        UIState.Capturing = true
-        _env.Nexara_IsCapturingKeybind = true
-        KeybindBtn.Text = "[...]"
-        KeybindBtn.TextColor3 = Color3.fromRGB(255, 210, 80)
-        Tween(KBStroke, 0.18, { Color = Theme.Accent })
-
-        if keybindInputConn then keybindInputConn:Disconnect(); keybindInputConn = nil end
-        if keybindMenuConn then keybindMenuConn:Disconnect(); keybindMenuConn = nil end
-
-        local function finishListen()
-            if keybindInputConn then keybindInputConn:Disconnect(); keybindInputConn = nil end
-            if keybindMenuConn then keybindMenuConn:Disconnect(); keybindMenuConn = nil end
-            task.defer(function()
-                isKeybindListening = false
-                UIState.Capturing = false
-                _env.Nexara_IsCapturingKeybind = false
-            end)
-        end
-
-        local function clearToNone()
-            if not isKeybindListening then return end
-            activeCurrentKey = nil
-            KeybindBtn.Text = "[None]"
-            KeybindBtn.TextColor3 = Theme.Text
-            Tween(KBStroke, 0.18, { Color = Theme.CardStroke })
-            finishListen()
-            if activeKeybindCallback then pcall(activeKeybindCallback, nil) end
-            ConfigSys.ScheduleAutoSave()
-        end
-
-        keybindMenuConn = ConnectUI(game:GetService("GuiService").MenuOpened, clearToNone)
-
-        keybindInputConn = ConnectUI(UserInputService.InputBegan, function(input, gpe)
-            if input.UserInputType == Enum.UserInputType.Keyboard then
-                local keyCode = input.KeyCode
-                if keyCode == Enum.KeyCode.Escape or keyCode == Enum.KeyCode.Backspace or keyCode == Enum.KeyCode.Delete then
-                    clearToNone()
-                    return
-                elseif keyCode ~= Enum.KeyCode.Unknown then
-                    activeCurrentKey = keyCode
-                    KeybindBtn.Text = "[" .. keyCode.Name .. "]"
-                    KeybindBtn.TextColor3 = Theme.Text
-                    Tween(KBStroke, 0.18, { Color = Theme.CardStroke })
-                    finishListen()
-                    if activeKeybindCallback then pcall(activeKeybindCallback, keyCode) end
-                    ConfigSys.ScheduleAutoSave()
-                    return
-                end
-            elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
-                activeCurrentKey = Enum.UserInputType.MouseButton3
-                KeybindBtn.Text = "[MB3]"
-                KeybindBtn.TextColor3 = Theme.Text
-                Tween(KBStroke, 0.18, { Color = Theme.CardStroke })
-                finishListen()
-                if activeKeybindCallback then pcall(activeKeybindCallback, Enum.UserInputType.MouseButton3) end
-                ConfigSys.ScheduleAutoSave()
-                return
-            end
+        ConfigSys.ListenKey(KeybindBtn, KBStroke, function(key)
+            if activeKeybindCallback then activeKeybindCallback(key) end
         end)
     end)
 
@@ -6983,7 +5725,7 @@ local function CreateNexaraCustomUI(ctx)
 
     ConnectUI(UserInputService.InputBegan, function(input, gpe)
         if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.Escape then
-            if not isKeybindListening then
+            if not UIState.Capturing then
                 if Theme._closeAllFlyouts then Theme._closeAllFlyouts() end
             end
             return
@@ -7157,7 +5899,7 @@ local function CreateNexaraCustomUI(ctx)
             if rbScale.Scale ~= sc then rbScale.Scale = sc end
             local wantSz = UDim2.fromOffset(fw, 36)
             if RiskBanner.Size ~= wantSz then RiskBanner.Size = wantSz end
-            local vp, gap = Theme._getGuiBounds(), (Config.UI_ThemePreset == "Christmas") and 24 or 10
+            local vp, gap = Theme._getGuiBounds(), Theme._hasSky() and 30 or 10
             local wantBottomY, minBottomY = (MainFrame.Position.Y.Scale * vp.Y + MainFrame.Position.Y.Offset) - (fh * 0.5 + gap) * sc, math.ceil(36 * sc) + 6
             local targetPos = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset, 0, math.floor(math.max(minBottomY, wantBottomY) + 0.5))
             if popIn and not RiskBanner.Visible then
@@ -7207,7 +5949,7 @@ local function CreateNexaraCustomUI(ctx)
         end
     end
 
-    local activeTweens, currentTransitionId = {}, 0
+    local activeTweens = {}
 
     local function SwitchToPage(pageName, parentName, subName)
         if Theme._closeAllFlyouts then pcall(Theme._closeAllFlyouts) end
@@ -7218,8 +5960,6 @@ local function CreateNexaraCustomUI(ctx)
             return
         end
 
-        currentTransitionId = currentTransitionId + 1
-        local myTransitionId = currentTransitionId
         CurrentActivePage = targetGroup
 
         for _, tw in ipairs(activeTweens) do
@@ -7250,28 +5990,21 @@ local function CreateNexaraCustomUI(ctx)
 
         targetGroup.Position = UDim2.new(0, 0, 0, 10)
         targetGroup.Visible = true
-        if Theme._syncXmasActivePage then pcall(Theme._syncXmasActivePage, targetGroup) end
+        Theme._dressPage(targetGroup)
         if Theme._setRiskBannerPage then pcall(Theme._setRiskBannerPage, pageName) end
 
-        VideoFadeOverlay.BackgroundTransparency = 0
-        VideoFadeOverlay.Visible = true
+        if Theme._mainIsCanvas then
+            ContentContainer.GroupTransparency = 0.9
+            local fadeTween = TweenService:Create(ContentContainer, TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { GroupTransparency = 0 })
+            table.insert(activeTweens, fadeTween)
+            fadeTween:Play()
+        end
 
-        local fadeTween = TweenService:Create(VideoFadeOverlay, TweenInfo.new(0.42, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-            BackgroundTransparency = 1
-        })
         local slideTween = TweenService:Create(targetGroup, TweenInfo.new(0.36, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
             Position = UDim2.new(0, 0, 0, 0)
         })
-        table.insert(activeTweens, fadeTween)
         table.insert(activeTweens, slideTween)
-        fadeTween:Play()
         slideTween:Play()
-
-        task.delay(0.42, function()
-            if myTransitionId == currentTransitionId then
-                VideoFadeOverlay.Visible = false
-            end
-        end)
     end
 
     local WindowObj, orderIndex = {}, 0
@@ -7532,10 +6265,10 @@ local function CreateNexaraCustomUI(ctx)
         Pad(Card, 14, 14, 10, 10)
 
         local Header = New("TextLabel", {
-            Text = cardTitle, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Theme.TextDim, TextXAlignment = Enum.TextXAlignment.Left,
+            Name = "CardTitle", Text = cardTitle, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Theme.TextDim, TextXAlignment = Enum.TextXAlignment.Left,
             Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, LayoutOrder = -2, Parent = Card,
         })
-        if Theme._decorateXmasCard then pcall(Theme._decorateXmasCard, Header) end
+        Theme._dressCard(Card)
 
         local function updateCardSize()
             if UIState.Animating then return end
@@ -7581,6 +6314,7 @@ local function CreateNexaraCustomUI(ctx)
                 Name = "CheckMark", Size = UDim2.fromOffset(13, 13), Position = UDim2.new(0.5, -6.5, 0.5, -6.5), BackgroundTransparency = 1,
                 Image = "rbxassetid://10709790644", ImageColor3 = WHITE, Visible = state, Parent = CheckBox,
             })
+            Theme.RegisterInk(CheckMark, "ImageColor3")
 
             local LabelBtn = New("TextButton", {
                 Name = "LabelBtn", Text = label, Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = state and Theme.Text or Theme.TextDim,
@@ -8182,63 +6916,10 @@ local function CreateNexaraCustomUI(ctx)
 
             local Stroke = Outline(BindBtn, Theme.CardStroke)
 
-            local listening = false
             BindBtn.MouseButton1Click:Connect(function()
-                if listening then return end
-                listening = true
-                UIState.Capturing = true
-                _env.Nexara_IsCapturingKeybind = true
-                BindBtn.Text = "[...]"
-                BindBtn.TextColor3 = Color3.fromRGB(255, 210, 80)
-                Tween(Stroke, 0.18, { Color = Theme.Accent })
-
-                local conn, menuConn
-                local function finishBind()
-                    if conn then conn:Disconnect(); conn = nil end
-                    if menuConn then menuConn:Disconnect(); menuConn = nil end
-                    task.defer(function()
-                        listening = false
-                        UIState.Capturing = false
-                        _env.Nexara_IsCapturingKeybind = false
-                    end)
-                end
-                local function clearBind()
-                    if not listening then return end
-                    currentKey = nil
-                    BindBtn.Text = "[None]"
-                    BindBtn.TextColor3 = Theme.Text
-                    Tween(Stroke, 0.18, { Color = Theme.CardStroke })
-                    finishBind()
-                    if onKeyChange then pcall(onKeyChange, nil) end
-                    ConfigSys.ScheduleAutoSave()
-                end
-                menuConn = ConnectUI(game:GetService("GuiService").MenuOpened, clearBind)
-                conn = ConnectUI(UserInputService.InputBegan, function(input, gpe)
-                    if input.UserInputType == Enum.UserInputType.Keyboard then
-                        local keyCode = input.KeyCode
-                        if keyCode == Enum.KeyCode.Escape or keyCode == Enum.KeyCode.Backspace or keyCode == Enum.KeyCode.Delete then
-                            clearBind()
-                            return
-                        elseif keyCode ~= Enum.KeyCode.Unknown then
-                            currentKey = keyCode
-                            BindBtn.Text = "[" .. ConfigSys.FormatKey(currentKey) .. "]"
-                            BindBtn.TextColor3 = Theme.Text
-                            Tween(Stroke, 0.18, { Color = Theme.CardStroke })
-                            finishBind()
-                            if onKeyChange then pcall(onKeyChange, currentKey) end
-                            ConfigSys.ScheduleAutoSave()
-                            return
-                        end
-                    elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
-                        currentKey = Enum.UserInputType.MouseButton3
-                        BindBtn.Text = "[MB3]"
-                        BindBtn.TextColor3 = Theme.Text
-                        Tween(Stroke, 0.18, { Color = Theme.CardStroke })
-                        finishBind()
-                        if onKeyChange then pcall(onKeyChange, currentKey) end
-                        ConfigSys.ScheduleAutoSave()
-                        return
-                    end
+                ConfigSys.ListenKey(BindBtn, Stroke, function(key)
+                    currentKey = key
+                    if onKeyChange then onKeyChange(key) end
                 end)
             end)
 
@@ -8436,6 +7117,7 @@ local function CreateNexaraCustomUI(ctx)
                 Name = "PopScroll", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
                 ScrollBarImageColor3 = Theme.Accent, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 501, Parent = Popup,
             })
+            Theme.RegisterAccent(PopScroll, "ScrollBarImageColor3")
 
             New("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2), Parent = PopScroll })
 
@@ -8684,19 +7366,8 @@ local function CreateNexaraCustomUI(ctx)
 
     ConnectUI(UserInputService.InputBegan, function(input, _gpe)
         if UIState.Capturing or UserInputService:GetFocusedTextBox() then return end
-        local curToggleKey = Config.MenuToggleKey or Enum.KeyCode.RightControl
-        if typeof(curToggleKey) == "string" then
-            curToggleKey = Enum.KeyCode[curToggleKey] or Enum.KeyCode.RightControl
-        end
-        local matched = false
-        if typeof(curToggleKey) == "EnumItem" then
-            if curToggleKey.EnumType == Enum.KeyCode and input.KeyCode == curToggleKey then
-                matched = true
-            elseif curToggleKey.EnumType == Enum.UserInputType and input.UserInputType == curToggleKey then
-                matched = true
-            end
-        end
-        if matched or input.KeyCode == Enum.KeyCode.Insert then
+        local key = Config.MenuToggleKey or Enum.KeyCode.RightControl
+        if input.KeyCode == key or input.UserInputType == key or input.KeyCode == Enum.KeyCode.Insert then
             ToggleUI()
         end
     end)
@@ -8870,9 +7541,6 @@ local function CreateNexaraCustomUI(ctx)
         MainFrame.Visible = false
         UIState.Visible = false
         WindowObj.Visible = false
-        if UIState.Touch or Config.PlatformMode == "Mobile" then
-            if Theme._setMobileToggleVisible then Theme._setMobileToggleVisible(true) else MobileToggleBtn.Visible = true end
-        end
     else
         UpdateResponsiveScale()
         task.defer(function()
