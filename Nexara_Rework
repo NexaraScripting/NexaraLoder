@@ -1096,7 +1096,9 @@ local function CreateNexaraCustomUI(ctx)
                     table.remove(Theme._accentTargets, i)
                 end
             end
-            for obj, prop in pairs(inks) do obj[prop] = ink() end
+            for obj, prop in pairs(inks) do
+                if obj.Parent then obj[prop] = ink() else inks[obj] = nil end
+            end
             for _, fn in ipairs(Theme._accentHooks) do
                 pcall(fn, col)
             end
@@ -1114,6 +1116,7 @@ local function CreateNexaraCustomUI(ctx)
     local MainFrame = Instance.new(((_env.Nexara_IsMobileDevice and _env.Nexara_IsMobileDevice() == true)
         or (UserInputService.TouchEnabled and (not UserInputService.KeyboardEnabled or not UserInputService.MouseEnabled))) and "Frame" or "CanvasGroup")
     Theme._mainIsCanvas = MainFrame:IsA("CanvasGroup")
+    Theme._popFrom = Theme._mainIsCanvas and 0.9 or 1
     MainFrame.Name = "MainFrame"
     MainFrame.Size = UDim2.fromOffset(900, 560)
     MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1365,7 +1368,7 @@ local function CreateNexaraCustomUI(ctx)
         EnsureCap()
         SafeMainAccess()
         local okVis, realVis = pcall(function() return MainFrame.Visible and (not Theme._mainIsCanvas or MainFrame.GroupTransparency < 0.95) end)
-        local effVisible = okVis and realVis or UIState.Visible
+        local effVisible = not UIState.Animating and okVis and realVis or UIState.Visible
         local targetState = (forceState ~= nil) and forceState or (not effVisible)
         if not targetState and Theme._closeAllFlyouts then
             pcall(Theme._closeAllFlyouts, false, true)
@@ -1379,6 +1382,7 @@ local function CreateNexaraCustomUI(ctx)
         end
         table.clear(UIState.Tweens)
 
+        local moving = UIState.Animating
         UIState.Animating = true
         UIState.Visible = targetState
         if Theme._syncCrestTransform then pcall(Theme._syncCrestTransform) end
@@ -1402,7 +1406,7 @@ local function CreateNexaraCustomUI(ctx)
 
             pcall(function()
                 MainFrame.Position = openStartPos
-                MainScale.Scale = curBaseScale * 0.90
+                MainScale.Scale = curBaseScale * Theme._popFrom
                 if Theme._mainIsCanvas then
                     MainFrame.GroupTransparency = 1
                 elseif MainStroke then
@@ -1467,7 +1471,7 @@ local function CreateNexaraCustomUI(ctx)
             if Theme._closeAllFlyouts then pcall(Theme._closeAllFlyouts, false, true) end
 
             local okPos, curPos = pcall(function() return MainFrame.Position end)
-            UIState.SavedPos = (okPos and curPos) or UIState.SavedPos or UDim2.new(0.5, 0, 0.5, 0)
+            UIState.SavedPos = (okPos and not moving and curPos) or UIState.SavedPos or UDim2.new(0.5, 0, 0.5, 0)
             local closeTargetPos = UDim2.new(UIState.SavedPos.X.Scale, UIState.SavedPos.X.Offset, UIState.SavedPos.Y.Scale, UIState.SavedPos.Y.Offset + 18)
 
             local function finishClose()
@@ -1490,7 +1494,7 @@ local function CreateNexaraCustomUI(ctx)
             local okTw, tClose, sClose, bClose = pcall(function()
                 return TweenService:Create(MainFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), closeProps),
                     TweenService:Create(MainScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-                        Scale = curBaseScale * 0.90
+                        Scale = curBaseScale * Theme._popFrom
                     }),
                     (not Theme._mainIsCanvas and MainStroke) and TweenService:Create(MainStroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }) or nil
             end)
@@ -4239,6 +4243,8 @@ local function CreateNexaraCustomUI(ctx)
         ClipsDescendants = true, Parent = InnerContainer,
     })
 
+    local PageStore = New("Frame", { Name = "PageStore", Size = UDim2.fromOffset(665, 478), BackgroundTransparency = 1, Visible = false, Parent = PopLayer })
+
     UIState.LayoutTargets.Sidebar = Sidebar
     UIState.LayoutTargets.TopBar = TopBar
     UIState.LayoutTargets.SearchFrame = SearchFrame
@@ -5967,11 +5973,13 @@ local function CreateNexaraCustomUI(ctx)
         end
         activeTweens = {}
 
-        for name, p in pairs(Pages) do
-            if p ~= targetGroup then
-                p.Visible = false
+        PageStore.Size = UDim2.fromOffset(ContentContainer.AbsoluteSize.X / Theme._getMainScale(), ContentContainer.AbsoluteSize.Y / Theme._getMainScale())
+        for _, p in pairs(Pages) do
+            if p ~= targetGroup and p.Parent ~= PageStore then
+                p.Visible, p.Parent = false, PageStore
             end
         end
+        targetGroup.Parent = ContentContainer
 
         local pageScroll = targetGroup:FindFirstChild("PageScroll")
         if pageScroll then
@@ -7548,7 +7556,7 @@ local function CreateNexaraCustomUI(ctx)
             local openTargetPos = Theme._clampMainPos(UIState.SavedPos or UDim2.new(0.5, 0, 0.5, 0), UIState.BaseScale or 1.0)
             UIState.SavedPos = openTargetPos
             MainFrame.Position = UDim2.new(openTargetPos.X.Scale, openTargetPos.X.Offset, openTargetPos.Y.Scale, openTargetPos.Y.Offset + 18)
-            MainScale.Scale = (UIState.BaseScale or 1.0) * 0.90
+            MainScale.Scale = (UIState.BaseScale or 1.0) * Theme._popFrom
             if Theme._mainIsCanvas then MainFrame.GroupTransparency = 1 end
             MainFrame.Visible = true
 
