@@ -18,7 +18,7 @@ local function WatchNodes(container, connect)
         watch.Nodes[inst] = nil
         watch.Cards[inst] = nil
     end)
-    for _, instไ in ipairs(container:QueryDescendants("GuiObject, UIStroke")) do add(inst) end
+    for _, inst in ipairs(container:QueryDescendants("GuiObject, UIStroke")) do add(inst) end
     return watch
 end
 
