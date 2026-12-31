@@ -4826,24 +4826,20 @@ local function CreateNexaraCustomUI(ctx)
     })
     LangArrow:SetAttribute("Nexara_LangIgnore", true)
 
-    local LANG_CACHE, LANG_DISK_LOADED, LANG_PACK_LOADED, LANG_PACK_LOADING = {}, {}, {}, {}
-    local LANG_PACK_URLS = {
-        TH = ctx.LangUrls and ctx.LangUrls.TH or (ctx.LangUrl and { ctx.LangUrl } or {}),
-    }
-    local RISK_WARN_KEY = "The feature you selected carries a risk of being recorded and reported for a ban."
+    local LANG_CACHE, LANG_DISK_LOADED, PACK, followed = {}, {}, ctx.Lang or {}, {}
     local langApplyTok = 0
 
     local function getLangCache(lang)
         local c = LANG_CACHE[lang]
         if not c then
-            c = {}
+            c = table.clone(PACK[lang] or {})
             LANG_CACHE[lang] = c
         end
         return c
     end
 
     local function getLangCachePath(lang)
-        return ConfigSys.Folder .. "/_lang_" .. lang .. (LANG_PACK_URLS[lang] and "_v2.json" or ".json")
+        return ConfigSys.Folder .. "/_lang_" .. lang .. ".json"
     end
 
     local function loadLangDiskCache(lang)
@@ -4859,7 +4855,7 @@ local function CreateNexaraCustomUI(ctx)
         if okD and type(dec) == "table" then
             local c = getLangCache(lang)
             for k, v in pairs(dec) do
-                if type(k) == "string" and type(v) == "string" and v ~= "" then
+                if type(k) == "string" and type(v) == "string" and v ~= "" and not c[k] then
                     c[k] = v
                 end
             end
@@ -4894,51 +4890,6 @@ local function CreateNexaraCustomUI(ctx)
             or (type(request) == "function" and request)
             or (type(f) == "table" and type(f.request) == "function" and f.request)
             or nil
-    end
-
-    local function loadRemoteLangPack(lang)
-        local urls = LANG_PACK_URLS[lang]
-        if not urls or LANG_PACK_LOADED[lang] or LANG_PACK_LOADING[lang] then return false end
-        LANG_PACK_LOADING[lang] = true
-        local reqFn, body = getHttpReqFn(), nil
-        for _, url in ipairs(urls) do
-            if reqFn then
-                local ok, res = pcall(reqFn, {
-                    Url = url,
-                    Method = "GET",
-                    Headers = { ["Cache-Control"] = "no-cache" },
-                })
-                if ok and type(res) == "table" then
-                    local code, b = res.StatusCode or res.status_code or res.Status or 200, res.Body or res.body
-                    if (code == 200 or code == 0) and type(b) == "string" and #b > 20 and b:match("^%s*{") then
-                        body = b
-                        break
-                    end
-                end
-            end
-            local ok2, r2 = pcall(function() return game:HttpGet(url) end)
-            if ok2 and type(r2) == "string" and #r2 > 20 and r2:match("^%s*{") then
-                body = r2
-                break
-            end
-        end
-        if not body then
-            LANG_PACK_LOADING[lang] = nil
-            return false
-        end
-        local okD, dec = pcall(function() return HttpService:JSONDecode(body) end)
-        LANG_PACK_LOADING[lang] = nil
-        if not (okD and type(dec) == "table") then return false end
-        LANG_PACK_LOADED[lang] = true
-        local c, added = getLangCache(lang), false
-        for k, v in pairs(dec) do
-            if type(k) == "string" and type(v) == "string" and v ~= "" then
-                c[k] = v
-                added = true
-            end
-        end
-        if added then saveLangDiskCache(lang) end
-        return added
     end
 
     local function fetchTranslateChunk(chunk, apiLang)
@@ -5053,14 +5004,39 @@ local function CreateNexaraCustomUI(ctx)
 
     local function trText(s, lang)
         if type(s) ~= "string" or s == "" or not lang or lang == "EN" then return s end
-        local cache = LANG_CACHE[lang]
-        if not cache then return s end
+        local cache = getLangCache(lang)
         if cache[s] then return cache[s] end
-        local a, b = s:match("^(.-)%s+>%s+(.-)$")
-        if a and b then
-            return (cache[a] or a) .. "  >  " .. (cache[b] or b)
+        for _, mark in ipairs({ "  >  ", " • " }) do
+            if s:find(mark, 1, true) then
+                local parts = s:split(mark)
+                for i, part in ipairs(parts) do parts[i] = trText(part, lang) end
+                return table.concat(parts, mark)
+            end
         end
-        return s
+        local values = {}
+        local found = cache[s:gsub("%d[%d%.]*", function(value)
+            table.insert(values, (value:gsub("%.$", "")))
+            return "{" .. #values .. "}"
+        end)]
+        if found then return (found:gsub("{(%d+)}", function(i) return values[tonumber(i)] end)) end
+        local head, tail = s:match("^([^:]+: )(.+)$")
+        return cache[head] and cache[head] .. tail or s
+    end
+
+    local function followText(inst)
+        local input = inst:IsA("TextBox")
+        if not (input or inst:IsA("TextLabel") or inst:IsA("TextButton")) or followed[inst] or SKIP_NAMES[inst.Name] or inst:GetAttribute("Nexara_LangIgnore") then return end
+        local property, source, shown = input and "PlaceholderText" or "Text", nil, nil
+        local function apply()
+            if inst[property] ~= shown then source = inst[property] end
+            shown = trText(source, Config.UI_Language)
+            inst[property] = shown
+            return source
+        end
+        followed[inst] = apply
+        inst:GetPropertyChangedSignal(property):Connect(apply)
+        inst.Destroying:Connect(function() followed[inst] = nil end)
+        apply()
     end
 
     local FLY_W, FLY_H, LangFlyout = 148, (#LANG_LIST * 30) + ((#LANG_LIST - 1) * 4) + 12, Instance.new("Frame")
@@ -5138,8 +5114,8 @@ local function CreateNexaraCustomUI(ctx)
         LangToast.BackgroundColor3 = Theme.FlyoutBg or Theme.Sidebar
         LangToastStroke.Color = col
         LangToastDot.BackgroundColor3 = col
-        LangToastTitle.Text = tostring(title or "")
-        LangToastSub.Text = tostring(sub or "")
+        LangToastTitle.Text = trText(tostring(title or ""), Config.UI_Language)
+        LangToastSub.Text = trText(tostring(sub or ""), Config.UI_Language)
         if not LangToast.Visible then
             LangToast.Position = UDim2.new(1, -18, 1, 6)
             LangToast.BackgroundTransparency = 0.55
@@ -5243,145 +5219,39 @@ local function CreateNexaraCustomUI(ctx)
         lang = VALID_LANGS[lang] and lang or "EN"
         Config.UI_Language = lang
         langApplyTok = langApplyTok + 1
-        local myTok = langApplyTok
-        syncLangRowStyles()
+        local myTok, label = langApplyTok, LANG_NAMES[lang]
+        loadLangDiskCache(lang)
 
+        local function refresh()
+            syncLangRowStyles()
+            for _, apply in pairs(followed) do apply() end
+            for _, hook in ipairs({ Theme._invalidateSearchIndex or false, Theme._updateRiskBannerLang or false, Theme.OnLanguage or false }) do
+                if hook then pcall(hook, lang) end
+            end
+        end
+        refresh()
+
+        local missing, seen = {}, {}
+        local function queue(text)
+            if type(text) ~= "string" or seen[text] or trText(text, lang) ~= text or getLangCache(lang)[text] then return end
+            seen[text] = true
+            if PACK.TH and trText(text, "TH") ~= text or not PACK.TH and isTranslatableText(nil, text) then table.insert(missing, text) end
+        end
         if lang ~= "EN" then
-            loadLangDiskCache(lang)
+            for _, apply in pairs(followed) do queue(apply()) end
         end
-
-        local playerListPage, elements, uniqueTexts, seenU = Theme._playerListPage, {}, {}, {}
-        local function queueText(s)
-            if type(s) ~= "string" or s == "" or seenU[s] then return end
-            local a, b = s:match("^(.-)%s+>%s+(.-)$")
-            if a and b then
-                queueText(a)
-                queueText(b)
-                return
-            end
-            seenU[s] = true
-            uniqueTexts[#uniqueTexts + 1] = s
+        if #missing == 0 then
+            if fromUser then showLangToast("Language Applied", label, "ok", 2) end
+            return
         end
-
-        local origPh = nil
-        if SearchInput then
-            origPh = SearchInput:GetAttribute("Nexara_OrigPh")
-            if not origPh then
-                origPh = SearchInput.PlaceholderText
-                SearchInput:SetAttribute("Nexara_OrigPh", origPh)
-            end
-            queueText(origPh)
-        end
-        queueText(RISK_WARN_KEY)
-
-        for inst in pairs(UIWatch.Nodes) do
-            if (inst:IsA("TextLabel") or inst:IsA("TextButton"))
-                and not inst:GetAttribute("Nexara_LangIgnore")
-                and inst:IsDescendantOf(MainFrame)
-                and (not playerListPage or not inst:IsDescendantOf(playerListPage)) then
-                local orig = inst:GetAttribute("Nexara_OrigEN")
-                if not orig then
-                    local cur = inst.Text
-                    if isTranslatableText(inst, cur) then
-                        orig = cur
-                        inst:SetAttribute("Nexara_OrigEN", orig)
-                    end
-                end
-                if orig then
-                    elements[#elements + 1] = inst
-                    queueText(orig)
-                end
-            end
-        end
-
-        local function applyFromCache()
-            if myTok ~= langApplyTok then return 0 end
-            local changed = 0
-            if SearchInput and origPh then
-                SearchInput.PlaceholderText = trText(origPh, lang)
-            end
-            for i = 1, #elements do
-                local inst = elements[i]
-                if inst and inst.Parent then
-                    local orig = inst:GetAttribute("Nexara_OrigEN")
-                    if orig then
-                        local want = trText(orig, lang)
-                        if inst.Text ~= want then
-                            inst.Text = want
-                            changed = changed + 1
-                        end
-                    end
-                end
-            end
-            if Theme._invalidateSearchIndex then pcall(Theme._invalidateSearchIndex) end
-            if Theme._updateWishPopupLang then pcall(Theme._updateWishPopupLang, lang) end
-            if Theme._updateKillerBuildsLang then pcall(Theme._updateKillerBuildsLang, lang) end
-            if Theme._updateRiskBannerLang then pcall(Theme._updateRiskBannerLang, lang) end
-            return changed
-        end
-
-        local immediateCount, langLabel = applyFromCache(), LANG_NAMES[lang] or lang
-
-        if lang ~= "EN" then
-            local cache, needPack = getLangCache(lang), (LANG_PACK_URLS[lang] ~= nil and not LANG_PACK_LOADED[lang])
-            local missing = {}
-            for i = 1, #uniqueTexts do
-                local t = uniqueTexts[i]
-                if not cache[t] then
-                    missing[#missing + 1] = t
-                end
-            end
-            if needPack and not LANG_PACK_LOADING[lang] then
-                LangCodeLbl.Text = "..."
-                if fromUser then
-                    showLangToast("Translating UI...", langLabel .. " (loading pack)", "busy", 0)
-                end
-                task.spawn(function()
-                    local okPack = loadRemoteLangPack(lang)
-                    if Config.UI_Language ~= lang or not (ScreenGui and ScreenGui.Parent) then return end
-                    LangCodeLbl.Text = lang
-                    if okPack then
-                        ApplyLanguage(lang, fromUser)
-                    else
-                        local rem = {}
-                        for i = 1, #uniqueTexts do
-                            local t = uniqueTexts[i]
-                            if not cache[t] then rem[#rem + 1] = t end
-                        end
-                        if #rem > 0 then
-                            local okTr = translateBatch(rem, lang)
-                            if Config.UI_Language ~= lang or not (ScreenGui and ScreenGui.Parent) then return end
-                            local cnt = applyFromCache()
-                            if fromUser then
-                                if okTr or cnt > 0 then
-                                    showLangToast("Translation Complete", langLabel .. " (" .. tostring(cnt) .. " updated)", "ok", 2.6)
-                                else
-                                    showLangToast("Translation Failed", "Could not reach translate server", "err", 3.0)
-                                end
-                            end
-                        end
-                    end
-                end)
-            elseif not LANG_PACK_LOADING[lang] and #missing > 0 then
-                LangCodeLbl.Text = "..."
-                showLangToast("Translating UI...", langLabel .. " (" .. tostring(#missing) .. " items)", "busy", 0)
-                task.spawn(function()
-                    local okTr = translateBatch(missing, lang)
-                    if myTok ~= langApplyTok or not (ScreenGui and ScreenGui.Parent) then return end
-                    LangCodeLbl.Text = lang
-                    local cnt = applyFromCache()
-                    if okTr or cnt > 0 then
-                        showLangToast("Translation Complete", langLabel .. " (" .. tostring(cnt) .. " updated)", "ok", 2.6)
-                    else
-                        showLangToast("Translation Failed", "Could not reach translate server", "err", 3.0)
-                    end
-                end)
-            elseif fromUser and not LANG_PACK_LOADING[lang] then
-                showLangToast("Language Applied", langLabel .. " (cached)", "ok", 2.0)
-            end
-        elseif fromUser and immediateCount >= 0 then
-            showLangToast("Language Applied", "English", "ok", 1.8)
-        end
+        LangCodeLbl.Text = "..."
+        showLangToast("Translating...", label, "busy", 0)
+        task.spawn(function()
+            local ok = translateBatch(missing, lang)
+            if myTok ~= langApplyTok or not ScreenGui.Parent then return end
+            refresh()
+            showLangToast(ok and "Language Applied" or "Translation Failed", label, ok and "ok" or "err", 2.6)
+        end)
     end
 
     for idx, item in ipairs(LANG_LIST) do
@@ -5465,9 +5335,10 @@ local function CreateNexaraCustomUI(ctx)
         end
     end)
 
+    for inst in pairs(UIWatch.Nodes) do followText(inst) end
+    table.insert(UIWatch.Added, followText)
     Theme.TrText = trText
-    Theme.LangAPI = LANG_API
-    Theme.GetLangCache = getLangCache
+    Theme.FollowText = followText
     Theme.TranslateBatch = translateBatch
     Theme.ApplyLanguage = ApplyLanguage
     Theme.CloseLangFlyout = function(instant) setLangFlyoutOpen(false, instant) end
@@ -7370,8 +7241,7 @@ local function CreateNexaraCustomUI(ctx)
 
         BreadcrumbLabel.TextTransparency = 0.75
         local rawBc = subName and (parentName .. "  >  " .. subName) or parentName
-        BreadcrumbLabel:SetAttribute("Nexara_OrigEN", rawBc)
-        BreadcrumbLabel.Text = Theme.TrText and Theme.TrText(rawBc, Config.UI_Language) or rawBc
+        BreadcrumbLabel.Text = rawBc
         local bcTween = TweenService:Create(BreadcrumbLabel, TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
             TextTransparency = 0
         })
